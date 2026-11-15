@@ -1,0 +1,311 @@
+.chat {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: min(760px, calc(100dvh - 180px));
+  min-height: 520px;
+  overflow: hidden;
+  border-radius: var(--radius-xl);
+  background: var(--bg-raised);
+  box-shadow: var(--shadow);
+}
+
+.chat__header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--line);
+}
+
+.chat__avatar {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  border-radius: 50%;
+  background: linear-gradient(135deg, var(--lime), var(--cyan));
+  color: var(--ink);
+  font-weight: 800;
+}
+
+.chat__name {
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.chat__status {
+  color: var(--text-muted);
+  font-size: 13px;
+  transition: color var(--duration) var(--ease-out);
+}
+
+.chat__status--typing {
+  color: var(--cyan);
+}
+
+.chat__badge {
+  margin-left: auto;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.chat__feed {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow-y: auto;
+  padding: var(--space-5) var(--space-4);
+  background-color: var(--chat-bg);
+  background-image:
+    radial-gradient(
+      circle at 20% 20%,
+      color-mix(in srgb, var(--lime) 10%, transparent) 0 2px,
+      transparent 3px
+    ),
+    radial-gradient(
+      circle at 70% 60%,
+      color-mix(in srgb, var(--cyan) 10%, transparent) 0 2px,
+      transparent 3px
+    ),
+    radial-gradient(
+      circle at 40% 85%,
+      color-mix(in srgb, var(--lavender) 12%, transparent) 0 1.5px,
+      transparent 2.5px
+    );
+  background-size:
+    64px 64px,
+    88px 88px,
+    52px 52px;
+  scroll-behavior: smooth;
+}
+
+.chat__date {
+  align-self: center;
+  margin: var(--space-2) 0;
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--bg) 60%, transparent);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+  backdrop-filter: blur(6px);
+}
+
+.bubble {
+  position: relative;
+  max-width: min(78%, 520px);
+  padding: var(--space-2) var(--space-3) 6px;
+  border-radius: 18px;
+  font-size: 15px;
+  line-height: 1.42;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  box-shadow: 0 1px 1px rgb(0 0 0 / 0.12);
+}
+
+.bubble--in {
+  align-self: flex-start;
+  border-bottom-left-radius: 6px;
+  background: var(--bubble-in);
+  transform-origin: bottom left;
+  animation: bubble-in 420ms var(--spring) both;
+}
+
+.bubble--out {
+  align-self: flex-end;
+  border-bottom-right-radius: 6px;
+  background: var(--bubble-out);
+  color: var(--bubble-out-text);
+  transform-origin: bottom right;
+  animation: bubble-in 420ms var(--spring) both;
+}
+
+@keyframes bubble-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px) scale(0.86);
+  }
+}
+
+.bubble a {
+  color: var(--cyan);
+  font-weight: 600;
+}
+
+:root[data-theme='light'] .bubble a {
+  color: #1d6fb8;
+}
+
+.bubble code {
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  font-size: 0.92em;
+}
+
+.bubble__meta {
+  float: right;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin: 6px 0 -2px var(--space-3);
+  opacity: 0.6;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.bubble__meta .icon {
+  width: 16px;
+  height: 16px;
+}
+
+.bubble--typing {
+  display: inline-flex;
+  gap: 5px;
+  padding: 14px 16px;
+}
+
+.bubble--typing span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  animation: typing 1.2s var(--ease-in-out) infinite;
+}
+
+.bubble--typing span:nth-child(2) {
+  animation-delay: 150ms;
+}
+.bubble--typing span:nth-child(3) {
+  animation-delay: 300ms;
+}
+
+@keyframes typing {
+  0%,
+  60%,
+  100% {
+    opacity: 0.35;
+    transform: translateY(0);
+  }
+  30% {
+    opacity: 1;
+    transform: translateY(-5px);
+  }
+}
+
+.chat__composer {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4) var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.commands {
+  display: flex;
+  gap: var(--space-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.commands button {
+  flex: none;
+  min-height: 36px;
+  padding: 0 var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  transition:
+    background-color var(--duration-fast) var(--ease-out),
+    transform var(--duration) var(--spring);
+}
+
+.commands button:hover {
+  background: var(--surface-2);
+}
+
+.commands button:active {
+  transform: scale(0.94);
+}
+
+.composer {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.composer .input {
+  border-radius: var(--radius-pill);
+}
+
+.send-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  flex: none;
+  border: 0;
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  transition:
+    background-color var(--duration) var(--ease-out),
+    color var(--duration) var(--ease-out),
+    transform var(--duration) var(--spring);
+}
+
+.send-btn .icon {
+  position: absolute;
+  transition:
+    transform var(--duration-slow) var(--spring),
+    opacity var(--duration-fast) var(--ease-out);
+}
+
+.send-btn__send {
+  opacity: 0;
+  transform: scale(0.3) rotate(-45deg);
+}
+
+.send-btn[data-ready] {
+  background: var(--lime);
+  color: var(--ink);
+}
+
+.send-btn[data-ready] .send-btn__send {
+  opacity: 1;
+  transform: none;
+}
+
+.send-btn[data-ready] .send-btn__slash {
+  opacity: 0;
+  transform: scale(0.3) rotate(45deg);
+}
+
+.send-btn:active {
+  transform: scale(0.88);
+}
+
+.chat-hint {
+  color: var(--text-muted);
+  font-size: 14px;
+}
+
+@media (max-width: 860px) {
+  .chat {
+    height: calc(100dvh - 210px);
+    min-height: 420px;
+    border-radius: var(--radius-l);
+  }
+
+  .bubble {
+    max-width: 88%;
+  }
+}

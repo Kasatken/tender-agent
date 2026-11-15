@@ -1,0 +1,59 @@
+export type {
+  AnalysisDraft,
+  AnalysisSection,
+  Citation,
+  Deadline,
+  DeadlineKind,
+  RequiredDocument,
+  Requirement,
+  RequirementCategory,
+  RiskCode,
+  RiskFlag,
+  Security,
+  SecurityKind,
+  VerifiedAnalysis,
+  VerifiedCitation,
+} from './domain/analysis.ts';
+export {
+  deadlineKinds,
+  requirementCategories,
+  riskCodes,
+  securityKinds,
+} from './domain/analysis.ts';
+export type { BudgetExceeded, CacheKeyParts, CostBudget } from './domain/cost-budget.ts';
+export {
+  authorizeSpend,
+  cacheKeyMaterial,
+  recordSpend,
+  remainingMicros,
+} from './domain/cost-budget.ts';
+export type {
+  EvalCase,
+  EvalMetrics,
+  EvalThresholds,
+  LabeledSpan,
+  ThresholdFailure,
+} from './domain/evaluation.ts';
+export { checkThresholds, countMatches, evaluate, spanOverlapRatio } from './domain/evaluation.ts';
+export type {
+  CanonicalText,
+  QuoteLocation,
+  QuoteOptions,
+  QuoteRejection,
+} from './domain/quote-verification.ts';
+export { canonicalize, locateQuote, locateQuoteIn } from './domain/quote-verification.ts';
+export type {
+  Checklist,
+  ChecklistItem,
+  DeadlineStatus,
+  ReadinessStatus,
+} from './domain/readiness.ts';
+export { buildChecklist } from './domain/readiness.ts';
+export type {
+  CitationRejection,
+  PageLookup,
+  RejectedItem,
+  VerificationReport,
+  VerificationStats,
+} from './domain/verify-analysis.ts';
+export { verifyAnalysis, verifyCitation } from './domain/verify-analysis.ts';

@@ -1,0 +1,46 @@
+export class ApiError extends Error {
+  constructor(status, payload) {
+    super(payload?.error?.message ?? `Ошибка ${status}`);
+    this.status = status;
+    this.fields = payload?.error?.fields ?? [];
+  }
+}
+
+const request = async (path, options = {}) => {
+  let response;
+  try {
+    response = await fetch(path, {
+      ...options,
+      headers: { accept: 'application/json', ...options.headers },
+    });
+  } catch {
+    throw new ApiError(0, {
+      error: { message: 'Нет связи с сервером. Проверьте, что он запущен.' },
+    });
+  }
+  const payload = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new ApiError(response.status, payload);
+  }
+  return payload;
+};
+
+export const api = {
+  meta: () => request('/api/meta'),
+  overview: (params) => request(`/api/overview?${new URLSearchParams(params)}`),
+  tender: (id) => request(`/api/tenders/${encodeURIComponent(id)}`),
+  calendar: () => request('/api/calendar'),
+  profile: () => request('/api/profile'),
+  simulateBot: (text) =>
+    request('/api/bot/simulate', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text }),
+    }),
+  saveProfile: (profile) =>
+    request('/api/profile', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(profile),
+    }),
+};

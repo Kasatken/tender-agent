@@ -1,0 +1,10 @@
+import type { A } from './a.ts';
+import {
+  b,
+  c,
+} from '../b.ts';
+import './side.ts';
+export * from './d.ts';
+export type { E } from './e.ts';
+const lazy = import('./f.ts');
+export const notAnImport = 'x';

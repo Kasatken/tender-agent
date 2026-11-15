@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f1626">
+  <meta name="description" content="Подбор закупок 44-ФЗ и 223-ФЗ под профиль компании: что подходит, каких документов не хватает и когда подавать заявку.">
+  <title>Тендерный помощник</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/base.css">
+  <link rel="stylesheet" href="/css/shell.css">
+  <link rel="stylesheet" href="/css/components.css">
+  <link rel="stylesheet" href="/css/feed.css">
+  <link rel="stylesheet" href="/css/sheet.css">
+  <link rel="stylesheet" href="/css/calendar.css">
+  <link rel="stylesheet" href="/css/profile.css">
+  <link rel="stylesheet" href="/css/bot.css">
+  <link rel="stylesheet" href="/css/motion.css">
+  <script src="/js/theme-boot.js"></script>
+  <script type="module" src="/js/app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Перейти к содержимому</a>
+
+  <header class="topbar">
+    <a class="brand" href="#/" aria-label="Тендерный помощник — на главную">
+      <span class="brand__mark" aria-hidden="true"></span>
+      <span class="brand__name">Тендерный помощник</span>
+    </a>
+    <button class="theme-toggle" type="button" data-theme-toggle data-ripple></button>
+  </header>
+
+  <div class="shell">
+    <nav class="rail" aria-label="Разделы">
+      <a class="brand" href="#/" aria-label="Тендерный помощник — на главную">
+        <span class="brand__mark" aria-hidden="true"></span>
+        <span class="brand__name">Тендерный<br>помощник</span>
+      </a>
+      <ul class="rail__list">
+        <li class="rail__indicator" aria-hidden="true"></li>
+        <li><a class="rail__link" href="#/" data-route="feed" data-ripple><span data-icon="grid"></span><span>Подборка</span></a></li>
+        <li><a class="rail__link" href="#/calendar" data-route="calendar" data-ripple><span data-icon="calendar"></span><span>Сроки</span></a></li>
+        <li><a class="rail__link" href="#/bot" data-route="bot" data-ripple><span data-icon="send"></span><span>Бот</span></a></li>
+        <li><a class="rail__link" href="#/profile" data-route="profile" data-ripple><span data-icon="building"></span><span>Профиль</span></a></li>
+      </ul>
+      <div class="rail__footer">
+        <a class="bot-card" href="#/bot" id="bot-status" hidden></a>
+        <button class="theme-toggle" type="button" data-theme-toggle data-ripple></button>
+      </div>
+    </nav>
+    <main id="main" class="main" tabindex="-1"></main>
+  </div>
+
+  <dialog class="sheet" id="tender-sheet" aria-labelledby="sheet-title">
+    <div class="sheet__scrim" data-sheet-scrim></div>
+    <div class="sheet__panel" data-sheet-panel>
+      <div class="sheet__body" id="sheet-body"></div>
+    </div>
+  </dialog>
+
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+  <noscript><p class="noscript">Для работы помощника включите JavaScript.</p></noscript>
+</body>
+</html>

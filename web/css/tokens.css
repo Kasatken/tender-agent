@@ -1,0 +1,106 @@
+:root {
+  color-scheme: dark;
+
+  --bg: #0f1626;
+  --bg-raised: #172036;
+  --surface: #1c2640;
+  --surface-2: #243050;
+  --line: #2e3b5e;
+  --text: #eef2fb;
+  --text-muted: #9aa6c2;
+  --text-faint: #6f7c9c;
+  --inverse-bg: #eef2fb;
+  --inverse-text: #101828;
+  --muted-card: #263150;
+  --slate: #5d6a8f;
+  --chat-bg: #0e1a2b;
+  --bubble-in: #1f2a44;
+  --bubble-out: #2b5c3f;
+  --bubble-out-text: #e9fbe0;
+  --shadow: 0 24px 48px -24px rgb(0 0 0 / 0.55);
+  --scrim: rgb(6 10 20 / 0.6);
+
+  --ink: #101828;
+  --ink-soft: #3a4560;
+  --lime: #c6f07c;
+  --lime-deep: #a5d651;
+  --coral: #ff8a6b;
+  --coral-deep: #f2643f;
+  --lavender: #cbbdf0;
+  --cyan: #63d6ee;
+  --amber: #f7cd5d;
+  --sheet-bg: #f6f7fa;
+  --sheet-card: #ffffff;
+  --sheet-muted: #5d6780;
+
+  --radius-xl: 32px;
+  --radius-l: 24px;
+  --radius-m: 16px;
+  --radius-s: 12px;
+  --radius-pill: 999px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+  --space-7: 48px;
+
+  --font: 'Onest', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --focus: 0 0 0 3px var(--bg), 0 0 0 5px var(--lime);
+  --rail-width: 232px;
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-in: cubic-bezier(0.55, 0, 1, 0.45);
+  --spring: cubic-bezier(0.34, 1.36, 0.64, 1);
+  --duration-fast: 160ms;
+  --duration: 280ms;
+  --duration-slow: 520ms;
+}
+
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --spring: linear(
+      0,
+      0.006,
+      0.025 2.8%,
+      0.101 6.1%,
+      0.539 18.9%,
+      0.721 25.3%,
+      0.849 31.5%,
+      0.937 38.1%,
+      0.968 41.8%,
+      0.991 45.7%,
+      1.006 50.1%,
+      1.015 55%,
+      1.017 63.9%,
+      1.001
+    );
+  }
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --bg: #eef1f7;
+  --bg-raised: #ffffff;
+  --surface: #ffffff;
+  --surface-2: #e8ecf4;
+  --line: #d6dce8;
+  --text: #101828;
+  --text-muted: #56627c;
+  --text-faint: #8a94ab;
+  --inverse-bg: #101828;
+  --inverse-text: #ffffff;
+  --muted-card: #e2e7f0;
+  --slate: #b3bccf;
+  --chat-bg: #dfe8d4;
+  --bubble-in: #ffffff;
+  --bubble-out: #e1fec6;
+  --bubble-out-text: #10240a;
+  --shadow: 0 24px 48px -28px rgb(16 24 40 / 0.35);
+  --scrim: rgb(16 24 40 / 0.35);
+  --focus: 0 0 0 3px var(--bg), 0 0 0 5px var(--ink);
+}
