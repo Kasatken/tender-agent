@@ -6,7 +6,7 @@ import { authorizeSpend, cacheKeyMaterial, recordSpend } from './cost-budget.ts'
 import type { EvalCase } from './evaluation.ts';
 import { checkThresholds, evaluate, spanOverlapRatio } from './evaluation.ts';
 import { canonicalize, locateQuote } from './quote-verification.ts';
-import { buildChecklist } from './readiness.ts';
+import { assessReadiness, buildChecklist } from './readiness.ts';
 import type { PageLookup } from './verify-analysis.ts';
 import { verifyAnalysis } from './verify-analysis.ts';
 
@@ -199,6 +199,87 @@ describe('verifyAnalysis', () => {
     );
     assert.equal(after.items[0]?.status, 'covered');
     assert.equal(after.deadline.kind, 'passed');
+  });
+});
+
+describe('assessReadiness', () => {
+  const now = new Date('2026-11-07T06:00:00Z');
+  const fullyCovered: CompanyProfile = {
+    tenantId: 't',
+    okpd2: [],
+    ktru: [],
+    regions: [],
+    nmck: { min: undefined, max: undefined },
+    keywords: ['защита информации'],
+    credentials: [
+      {
+        id: 'lic-1',
+        kind: 'license',
+        title: 'Лицензия ФСТЭК',
+        matchTerms: ['лицензия фстэк'],
+        validUntil: undefined,
+      },
+      {
+        id: 'egrul',
+        kind: 'document',
+        title: 'Выписка из ЕГРЮЛ',
+        matchTerms: ['егрюл'],
+        validUntil: undefined,
+      },
+    ],
+  };
+  const phantom = cite(1, 'Такой цитаты в документации закупки нет');
+  const [license] = draft.requirements;
+  const [extract] = draft.documents;
+  assert.ok(license !== undefined && extract !== undefined);
+  const clean: AnalysisDraft = { ...draft, requirements: [license], documents: [extract] };
+
+  const readinessOf = (candidate: AnalysisDraft, profile = fullyCovered) => {
+    const report = verifyAnalysis(candidate, lookup, options);
+    return assessReadiness(buildChecklist(report.analysis, profile, undefined, now), report);
+  };
+
+  it('is ready only when every mandatory item is confirmed and covered', () => {
+    const readiness = readinessOf(clean);
+    assert.equal(readiness.state, 'ready');
+    assert.equal(readiness.unconfirmed, 0);
+  });
+
+  it('asks for a manual check when a mandatory quote was rejected', () => {
+    const requirement = readinessOf({
+      ...clean,
+      requirements: [license, { ...license, citation: phantom }],
+    });
+    assert.equal(requirement.state, 'manual');
+    assert.equal(requirement.unconfirmed, 1);
+    const document = readinessOf({ ...clean, documents: [{ ...extract, citation: phantom }] });
+    assert.equal(document.state, 'manual');
+    assert.equal(document.unconfirmed, 1);
+  });
+
+  it('is never ready with an empty checklist', () => {
+    const allRejected = readinessOf({
+      ...clean,
+      requirements: [{ ...license, citation: phantom }],
+      documents: [{ ...extract, citation: phantom }],
+    });
+    assert.deepEqual([allRejected.state, allRejected.total], ['manual', 0]);
+    assert.equal(readinessOf({ ...clean, requirements: [], documents: [] }).state, 'manual');
+  });
+
+  it('ignores rejected optional documents, deadlines and risks', () => {
+    const optional = { ...extract, mandatory: false, citation: phantom };
+    const readiness = readinessOf({ ...clean, documents: [extract, optional] });
+    assert.equal(readiness.state, 'ready');
+  });
+
+  it('puts known gaps above unconfirmed items', () => {
+    const readiness = readinessOf(
+      { ...clean, requirements: [license, { ...license, citation: phantom }] },
+      { ...fullyCovered, credentials: [] },
+    );
+    assert.equal(readiness.state, 'gaps');
+    assert.equal(readiness.unconfirmed, 1);
   });
 });
 

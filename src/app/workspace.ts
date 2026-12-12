@@ -1,6 +1,6 @@
 import type { Result } from '../kernel/result.ts';
-import type { Checklist, VerificationReport } from '../modules/analysis/index.ts';
-import { buildChecklist } from '../modules/analysis/index.ts';
+import type { Checklist, Readiness, VerificationReport } from '../modules/analysis/index.ts';
+import { assessReadiness, buildChecklist } from '../modules/analysis/index.ts';
 import type { Tender, TenderCatalog } from '../modules/ingestion/index.ts';
 import { procurementId } from '../modules/ingestion/index.ts';
 import type { RelevanceVerdict } from '../modules/matching/index.ts';
@@ -15,15 +15,9 @@ import type {
 import { updateProfile } from '../modules/profiles/index.ts';
 import { relevanceLabel } from './presentation/labels.ts';
 
-export type ReadinessState = 'ready' | 'gaps' | 'manual' | 'not_analyzed';
+export type ReadinessState = Readiness['state'] | 'not_analyzed';
 
-export type ReadinessSummary = {
-  readonly state: ReadinessState;
-  readonly covered: number;
-  readonly gaps: number;
-  readonly manual: number;
-  readonly total: number;
-};
+export type ReadinessSummary = Omit<Readiness, 'state'> & { readonly state: ReadinessState };
 
 export type WorkspaceEntry = {
   readonly id: string;
@@ -57,15 +51,13 @@ type Snapshot = {
   readonly byId: ReadonlyMap<string, WorkspaceEntry>;
 };
 
-const summarize = (checklist: Checklist | undefined): ReadinessSummary => {
-  if (checklist === undefined) {
-    return { state: 'not_analyzed', covered: 0, gaps: 0, manual: 0, total: 0 };
-  }
-  const covered = checklist.items.filter((item) => item.status === 'covered').length;
-  const manual = checklist.items.filter((item) => item.status === 'manual_check').length;
-  const gaps = checklist.gaps.length;
-  const state: ReadinessState = gaps > 0 ? 'gaps' : manual > 0 ? 'manual' : 'ready';
-  return { state, covered, gaps, manual, total: checklist.items.length };
+const notAnalyzed: ReadinessSummary = {
+  state: 'not_analyzed',
+  covered: 0,
+  gaps: 0,
+  manual: 0,
+  unconfirmed: 0,
+  total: 0,
 };
 
 export class Workspace implements BotQueries {
@@ -189,7 +181,11 @@ export class Workspace implements BotQueries {
         report === undefined || verdict.kind === 'ineligible'
           ? undefined
           : buildChecklist(report.analysis, profile, tender.applicationDeadline, now);
-      return { id, tender, verdict, report, checklist, readiness: summarize(checklist) };
+      const readiness =
+        report === undefined || checklist === undefined
+          ? notAnalyzed
+          : assessReadiness(checklist, report);
+      return { id, tender, verdict, report, checklist, readiness };
     });
     return {
       builtAt: now.getTime(),

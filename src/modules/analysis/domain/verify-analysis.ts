@@ -21,6 +21,7 @@ export type CitationRejection =
 export type RejectedItem = {
   readonly section: AnalysisSection;
   readonly index: number;
+  readonly mandatory: boolean;
   readonly citation: Citation;
   readonly reason: CitationRejection;
 };
@@ -91,6 +92,10 @@ const verifyWith = (
   return located.ok ? ok({ ...citation, ...located.value }) : located;
 };
 
+const isMandatory = (section: AnalysisSection, item: object): boolean =>
+  section === 'requirements' ||
+  (section === 'documents' && (!('mandatory' in item) || item.mandatory !== false));
+
 type IndexedItem<T> = { readonly index: number; readonly value: T };
 
 type SectionResult<T> = {
@@ -111,7 +116,13 @@ const verifySection = <T extends Cited>(
     if (result.ok) {
       verified.push({ index, value: { ...item, citation: result.value } });
     } else {
-      rejected.push({ section, index, citation: item.citation, reason: result.error });
+      rejected.push({
+        section,
+        index,
+        mandatory: isMandatory(section, item),
+        citation: item.citation,
+        reason: result.error,
+      });
     }
   });
   return { items: verified, rejected };
@@ -142,6 +153,7 @@ const verifyDeadlines = (
       rejected.push({
         section: 'deadlines',
         index,
+        mandatory: false,
         citation: value.citation,
         reason: result.error,
       });

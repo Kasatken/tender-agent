@@ -5,7 +5,7 @@ import { createSheet } from '../components/sheet.js';
 import { showToast } from '../components/toast.js';
 import { canTakeToWork, createWorkButton } from '../components/work-button.js';
 import { h, mount } from '../core/dom.js';
-import { dateTime, lawLabel, money, percent, plural } from '../core/format.js';
+import { dateTime, lawLabel, money, percent, plural, unconfirmedText } from '../core/format.js';
 import { nextFrame } from '../core/motion.js';
 
 const body = document.getElementById('sheet-body');
@@ -55,6 +55,24 @@ const displayStatus = (item) => {
   return { status: item.status, label: item.statusLabel };
 };
 
+const manualCopy = ({ manual, unconfirmed, total }) => {
+  if (total === 0 && unconfirmed === 0) {
+    return 'В документации не нашлось требований. Проверьте её сами, прежде чем готовить заявку.';
+  }
+  const sentences = [];
+  if (unconfirmed > 0) {
+    sentences.push(
+      `${unconfirmedText(unconfirmed)}.`,
+      'Прочитайте документацию: в ней может быть требование, которого нет в чек-листе.',
+    );
+  }
+  if (manual > 0) {
+    const items = `${manual} ${plural(manual, ['пункт', 'пункта', 'пунктов'])}`;
+    sentences.push(`${items} нельзя сверить с профилем автоматически. Посмотрите цитаты.`);
+  }
+  return sentences.join(' ');
+};
+
 const verdictCopy = (tender) => {
   if (tender.verdict.kind === 'ineligible') {
     return {
@@ -63,7 +81,9 @@ const verdictCopy = (tender) => {
       text: `${tender.verdict.reasons.join('. ')}.`,
     };
   }
-  const { state, gaps, manual } = tender.readiness;
+  const { state, gaps, manual, unconfirmed } = tender.readiness;
+  const warning =
+    unconfirmed > 0 ? ` Ещё ${unconfirmedText(unconfirmed)}: сверьте с документацией.` : '';
   const deadline = tender.deadline === null ? 'окончания подачи' : dateTime(tender.deadline);
   if (state === 'ready') {
     return {
@@ -76,16 +96,11 @@ const verdictCopy = (tender) => {
     return {
       state,
       title: `Не хватает ${gaps} ${plural(gaps, ['пункта', 'пунктов', 'пунктов'])}`,
-      text: `Закройте пробелы до ${deadline}, иначе заявку отклонят. Пробелы стоят первыми.`,
+      text: `Закройте пробелы до ${deadline}, иначе заявку отклонят. Пробелы стоят первыми.${warning}`,
     };
   }
   if (state === 'manual') {
-    const items = `${manual} ${plural(manual, ['пункт', 'пункта', 'пунктов'])}`;
-    return {
-      state,
-      title: 'Нужна ручная проверка',
-      text: `${items} нельзя сверить с профилем автоматически. Посмотрите цитаты из документации.`,
-    };
+    return { state, title: 'Нужна ручная проверка', text: manualCopy(tender.readiness) };
   }
   return {
     state,

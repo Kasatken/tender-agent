@@ -46,9 +46,11 @@ export type {
   Checklist,
   ChecklistItem,
   DeadlineStatus,
+  Readiness,
+  ReadinessState,
   ReadinessStatus,
 } from './domain/readiness.ts';
-export { buildChecklist } from './domain/readiness.ts';
+export { assessReadiness, buildChecklist } from './domain/readiness.ts';
 export type {
   CitationRejection,
   PageLookup,

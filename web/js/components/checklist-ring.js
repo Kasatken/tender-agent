@@ -38,18 +38,22 @@ const centerOf = (state, { covered, total }) => {
       return icon('sparkles');
     case 'ready':
       return icon('check', { className: 'ring__check' });
+    case 'manual':
+      return covered === total ? icon('eye') : `${covered}/${total}`;
     default:
       return `${covered}/${total}`;
   }
 };
 
-const describe = (state, { covered, total }) => {
+const describe = (state, { covered, total, unconfirmed }) => {
   if (state === 'ineligible') {
     return 'Закупка не подходит';
   }
-  return total === 0
-    ? 'Документация ещё не разобрана'
-    : `Закрыто пунктов чек-листа: ${covered} из ${total}`;
+  if (state === 'not_analyzed') {
+    return 'Документация ещё не разобрана';
+  }
+  const progress = `Закрыто пунктов чек-листа: ${covered} из ${total}`;
+  return unconfirmed > 0 ? `${progress}, не подтверждено: ${unconfirmed}` : progress;
 };
 
 export const createChecklistRing = (state, readiness) => {

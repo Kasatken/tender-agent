@@ -40,6 +40,11 @@ export const plural = (count, [one, few, many]) => {
   return mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14) ? few : many;
 };
 
+const mandatoryItems = ['обязательный пункт', 'обязательных пункта', 'обязательных пунктов'];
+
+export const unconfirmedText = (count) =>
+  `${count} ${plural(count, mandatoryItems)} без подтверждённой цитаты`;
+
 export const money = (kopecks) =>
   kopecks === null || kopecks === undefined
     ? 'не указана'

@@ -1,6 +1,7 @@
 import { foldForSearch, foldedContains } from '../../../kernel/search-text.ts';
 import type { CompanyProfile, Credential, CredentialKind } from '../../profiles/index.ts';
 import type { RequirementCategory, VerifiedAnalysis, VerifiedCitation } from './analysis.ts';
+import type { VerificationReport } from './verify-analysis.ts';
 
 export type ReadinessStatus = 'covered' | 'missing' | 'expires_before_deadline' | 'manual_check';
 
@@ -22,6 +23,17 @@ export type Checklist = {
   readonly items: readonly ChecklistItem[];
   readonly gaps: readonly ChecklistItem[];
   readonly deadline: DeadlineStatus;
+};
+
+export type ReadinessState = 'ready' | 'gaps' | 'manual';
+
+export type Readiness = {
+  readonly state: ReadinessState;
+  readonly covered: number;
+  readonly gaps: number;
+  readonly manual: number;
+  readonly unconfirmed: number;
+  readonly total: number;
 };
 
 const credentialKindByCategory: Partial<Record<RequirementCategory, CredentialKind>> = {
@@ -117,4 +129,15 @@ export const buildChecklist = (
   }));
   const items = [...requirementItems, ...documentItems];
   return { items, gaps: items.filter(isGap), deadline: deadlineStatus(deadline, now) };
+};
+
+export const assessReadiness = (checklist: Checklist, report: VerificationReport): Readiness => {
+  const total = checklist.items.length;
+  const gaps = checklist.gaps.length;
+  const covered = checklist.items.filter((item) => item.status === 'covered').length;
+  const manual = checklist.items.filter((item) => item.status === 'manual_check').length;
+  const unconfirmed = report.rejected.filter((item) => item.mandatory).length;
+  const needsReview = manual > 0 || unconfirmed > 0 || total === 0;
+  const state: ReadinessState = gaps > 0 ? 'gaps' : needsReview ? 'manual' : 'ready';
+  return { state, covered, gaps, manual, unconfirmed, total };
 };

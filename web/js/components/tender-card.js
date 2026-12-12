@@ -1,5 +1,14 @@
 import { h } from '../core/dom.js';
-import { countdown, dateShort, lawLabel, money, percent, plural, time } from '../core/format.js';
+import {
+  countdown,
+  dateShort,
+  lawLabel,
+  money,
+  percent,
+  plural,
+  time,
+  unconfirmedText,
+} from '../core/format.js';
 import { createChecklistRing } from './checklist-ring.js';
 import { highlightMatch } from './highlight.js';
 import { icon } from './icons.js';
@@ -51,6 +60,13 @@ export const deadlinePill = (item) => {
   );
 };
 
+const manualTexts = ({ attention, readiness }) => {
+  if (readiness.unconfirmed > 0) {
+    return [unconfirmedText(readiness.unconfirmed), ...attention.manual];
+  }
+  return readiness.total === 0 ? ['В документации не найдены требования'] : attention.manual;
+};
+
 const notesOf = (item) => {
   switch (cardState(item)) {
     case 'ineligible':
@@ -58,7 +74,7 @@ const notesOf = (item) => {
     case 'gaps':
       return { iconName: 'cross', label: 'Чего не хватает', texts: item.attention.missing };
     case 'manual':
-      return { iconName: 'eye', label: 'Проверить вручную', texts: item.attention.manual };
+      return { iconName: 'eye', label: 'Проверить вручную', texts: manualTexts(item) };
     case 'ready':
       return {
         iconName: 'check',

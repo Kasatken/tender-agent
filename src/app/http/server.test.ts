@@ -107,6 +107,7 @@ describe('http api', () => {
     assert.equal(status, 200);
     assert.equal(body.readiness.state, 'gaps');
     assert.equal(body.analysis.verification.rejected.length, 1);
+    assert.equal(body.readiness.unconfirmed, 1);
     const license = body.analysis.checklist.find((item: any) =>
       item.statement.startsWith('Лицензия ФСБ'),
     );
