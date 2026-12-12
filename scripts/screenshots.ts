@@ -23,6 +23,15 @@ const serverTenderId = encodeURIComponent('223-FZ:32615498765');
 
 const openFirstGap = `document.querySelector('.plan__item details')?.setAttribute('open', '')`;
 const askBotForDeadlines = `document.querySelectorAll('.commands button')[1]?.click()`;
+const fillWorkBoard = `(() => {
+  const stages = {
+    '223-FZ:32615498765': 'study',
+    '44-FZ:0373100012326000117': 'prepare',
+    '223-FZ:32615512344': 'submitted',
+  };
+  localStorage.setItem('shortlist', JSON.stringify(stages));
+  location.reload();
+})()`;
 const scrollToCards = `document.querySelector('.list-head')?.scrollIntoView()`;
 
 const shots: readonly Shot[] = [
@@ -50,6 +59,13 @@ const shots: readonly Shot[] = [
     path: `/#/tender/${serverTenderId}`,
     viewport: phone,
     theme: 'light',
+  },
+  {
+    file: 'work.png',
+    path: '/#/work',
+    viewport: desktop,
+    theme: 'dark',
+    prepare: fillWorkBoard,
   },
 ];
 

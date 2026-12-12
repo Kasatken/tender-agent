@@ -1,9 +1,11 @@
 import { api } from '../api.js';
+import { createCountdown } from '../components/countdown-tiles.js';
 import { icon } from '../components/icons.js';
 import { createSheet } from '../components/sheet.js';
 import { showToast } from '../components/toast.js';
+import { canTakeToWork, createWorkButton } from '../components/work-button.js';
 import { h, mount } from '../core/dom.js';
-import { dateTime, lawLabel, liveCountdown, money, percent, plural } from '../core/format.js';
+import { dateTime, lawLabel, money, percent, plural } from '../core/format.js';
 import { nextFrame } from '../core/motion.js';
 
 const body = document.getElementById('sheet-body');
@@ -16,16 +18,32 @@ const statusOrder = {
   covered: 4,
 };
 
+const statusIcons = {
+  missing: 'cross',
+  expires_before_deadline: 'clock',
+  manual_check: 'eye',
+  optional: 'plus',
+  covered: 'check',
+};
+
+const copiedStateMs = 1800;
+
 let onClosedCallback = () => undefined;
 let currentId;
 let loadNumber = 0;
-let countdownTimer;
+let stopCountdown = () => undefined;
+let titleObserver;
+
+const stopLiveParts = () => {
+  stopCountdown();
+  titleObserver?.disconnect();
+};
 
 const sheet = createSheet({
   dialog: document.getElementById('tender-sheet'),
   onClosed: () => {
     currentId = undefined;
-    clearInterval(countdownTimer);
+    stopLiveParts();
     onClosedCallback();
   },
 });
@@ -80,7 +98,7 @@ const citation = (cite) =>
   h(
     'figure',
     { class: 'quote' },
-    h('blockquote', null, `«${cite.quote}»`),
+    h('blockquote', null, h('span', { class: 'quote__text' }, `«${cite.quote}»`)),
     h('cite', null, `${cite.documentName}, стр. ${cite.page}`),
   );
 
@@ -91,6 +109,7 @@ const checklistItem = (item) => {
   const summary = h(
     'summary',
     null,
+    h('span', { class: 'plan__icon', 'aria-hidden': 'true' }, icon(statusIcons[shown.status])),
     h(
       'span',
       null,
@@ -114,6 +133,7 @@ const checklistSection = (analysis) => {
   const byUrgency = (left, right) =>
     statusOrder[displayStatus(left).status] - statusOrder[displayStatus(right).status];
   const items = [...analysis.checklist].sort(byUrgency);
+  const covered = items.filter((item) => item.status === 'covered').length;
   return h(
     'section',
     { class: 'section' },
@@ -121,7 +141,7 @@ const checklistSection = (analysis) => {
       'h3',
       { class: 'section__title' },
       'Чек-лист',
-      h('small', null, 'нажмите, чтобы увидеть цитату'),
+      h('small', null, `закрыто ${covered} из ${items.length}, цитата внутри`),
     ),
     h('ul', { class: 'plan' }, items.map(checklistItem)),
   );
@@ -265,43 +285,47 @@ const verificationSection = (analysis) => {
 const securityText = (kopecks) =>
   kopecks === null || kopecks === 0 ? 'не требуется' : money(kopecks);
 
-const liveCountdownValue = (deadline) => {
-  const value = h('dd', { class: 'kv__value kv__value--live' });
-  if (deadline === null) {
-    value.textContent = 'срок не указан';
-    return value;
-  }
-  value.textContent = liveCountdown(deadline);
-  countdownTimer = setInterval(() => {
-    value.textContent = liveCountdown(deadline);
-  }, 1000);
-  return value;
-};
-
 const factsGrid = (tender) => {
   const fact = (label, value) =>
-    h('div', { class: 'kv__item' }, h('dt', { class: 'kv__label' }, label), value);
-  const plain = (text) => h('dd', { class: 'kv__value' }, text);
+    h(
+      'div',
+      { class: 'kv__item' },
+      h('dt', { class: 'kv__label' }, label),
+      h('dd', { class: 'kv__value' }, value),
+    );
   return h(
     'dl',
     { class: 'kv' },
-    fact('НМЦК', plain(money(tender.nmckKopecks))),
-    fact('Осталось', liveCountdownValue(tender.deadline)),
-    fact('Обеспечение заявки', plain(securityText(tender.applicationSecurityKopecks))),
-    fact('Обеспечение контракта', plain(securityText(tender.contractSecurityKopecks))),
+    fact('НМЦК', money(tender.nmckKopecks)),
+    fact('Совпадение с профилем', percent(tender.verdict.score)),
+    fact('Обеспечение заявки', securityText(tender.applicationSecurityKopecks)),
+    fact('Обеспечение контракта', securityText(tender.contractSecurityKopecks)),
   );
 };
 
-const copyLink = async () => {
-  try {
-    await navigator.clipboard.writeText(location.href);
-    showToast('Ссылка на закупку скопирована', 'success');
-  } catch {
-    showToast('Не удалось скопировать ссылку', 'error');
-  }
+const copyButton = () => {
+  let resetTimer;
+  const button = h(
+    'button',
+    { class: 'icon-btn copy-btn', type: 'button', 'aria-label': 'Скопировать ссылку' },
+    icon('link', { className: 'copy-btn__idle' }),
+    icon('check', { className: 'copy-btn__done' }),
+  );
+  button.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(location.href);
+      button.toggleAttribute('data-copied', true);
+      showToast('Ссылка на закупку скопирована', 'success');
+      clearTimeout(resetTimer);
+      resetTimer = setTimeout(() => button.toggleAttribute('data-copied', false), copiedStateMs);
+    } catch {
+      showToast('Не удалось скопировать ссылку', 'error');
+    }
+  });
+  return button;
 };
 
-const sheetBar = (label) => {
+const sheetBar = (label, title = '') => {
   const closeButton = h(
     'button',
     { class: 'icon-btn', type: 'button', 'aria-label': 'Закрыть', onclick: () => sheet.close() },
@@ -311,7 +335,12 @@ const sheetBar = (label) => {
     'div',
     { class: 'sheet__bar' },
     h('span', { class: 'sheet__grip', 'aria-hidden': 'true' }),
-    h('span', { class: 'law-badge' }, label),
+    h(
+      'span',
+      { class: 'sheet__heading' },
+      h('span', { class: 'law-badge' }, label),
+      h('span', { class: 'sheet__bar-title', 'aria-hidden': 'true' }, title),
+    ),
     closeButton,
   );
   sheet.enableDrag(bar);
@@ -319,24 +348,24 @@ const sheetBar = (label) => {
 };
 
 const hero = (tender) => {
-  const passed = tender.hoursLeft !== null && tender.hoursLeft < 0;
-  const deadlinePill =
-    tender.deadline === null
-      ? null
-      : h(
-          'span',
-          { class: `time-pill${passed ? ' time-pill--passed' : ''}` },
-          icon('clock'),
-          `Подача до ${dateTime(tender.deadline)}`,
-        );
   const subtitle = [tender.customer.name, tender.customer.region].filter(Boolean).join(' · ');
+  const countdown = tender.deadline === null ? undefined : createCountdown(tender.deadline);
+  stopCountdown = countdown?.stop ?? (() => undefined);
   return h(
     'header',
     { class: 'sheet__hero' },
-    deadlinePill,
     h('h2', { id: 'sheet-title' }, tender.title),
     h('p', { class: 'sheet__sub' }, subtitle),
+    countdown?.element,
   );
+};
+
+const revealTitleOnScroll = (bar, heading) => {
+  titleObserver = new IntersectionObserver(
+    ([entry]) => bar.toggleAttribute('data-scrolled', !entry.isIntersecting),
+    { root: body.parentElement, rootMargin: '-72px 0px 0px 0px' },
+  );
+  titleObserver.observe(heading);
 };
 
 const verdictBlock = (tender) => {
@@ -353,22 +382,22 @@ const actions = (tender) => {
   const registryLink = h(
     'a',
     {
-      class: 'btn btn--dark',
+      class: 'btn btn--ghost',
       href: tender.sourceUrl,
       target: '_blank',
       rel: 'noopener noreferrer',
       'data-ripple': true,
     },
-    'Найти в ЕИС',
+    h('span', null, h('span', { class: 'sheet__long-label' }, 'Найти в '), 'ЕИС'),
     icon('external'),
   );
-  const copyButton = h(
-    'button',
-    { class: 'btn btn--ghost', type: 'button', onclick: copyLink, 'data-ripple': true },
-    icon('link'),
-    'Скопировать ссылку',
+  return h(
+    'div',
+    { class: 'sheet__actions' },
+    canTakeToWork(tender) ? createWorkButton(tender) : null,
+    registryLink,
+    copyButton(),
   );
-  return h('div', { class: 'sheet__actions' }, registryLink, copyButton);
 };
 
 const disclaimer = () =>
@@ -386,20 +415,21 @@ const staggerIn = (sections) =>
   });
 
 const renderTender = (tender) => {
-  const bar = sheetBar(`${lawLabel(tender.law)} · № ${tender.registryNumber}`);
+  const bar = sheetBar(`${lawLabel(tender.law)} · № ${tender.registryNumber}`, tender.title);
+  const header = hero(tender);
   const sections = [
-    hero(tender),
-    factsGrid(tender),
+    header,
     verdictBlock(tender),
+    factsGrid(tender),
     checklistSection(tender.analysis),
-    reasonsSection(tender),
-    timelineSection(tender),
     risksSection(tender.analysis),
+    timelineSection(tender),
+    reasonsSection(tender),
     verificationSection(tender.analysis),
-    actions(tender),
     disclaimer(),
   ].filter((section) => section !== null);
-  mount(body, bar, staggerIn(sections));
+  mount(body, bar, h('div', { class: 'sheet__content' }, staggerIn(sections)), actions(tender));
+  revealTitleOnScroll(bar, header.querySelector('h2'));
 };
 
 const renderLoading = () => {
@@ -409,8 +439,12 @@ const renderLoading = () => {
   mount(
     body,
     sheetBar('Загрузка…'),
-    h('h2', { id: 'sheet-title', class: 'visually-hidden' }, 'Загрузка закупки'),
-    placeholders,
+    h(
+      'div',
+      { class: 'sheet__content' },
+      h('h2', { id: 'sheet-title', class: 'visually-hidden' }, 'Загрузка закупки'),
+      placeholders,
+    ),
   );
 };
 
@@ -420,7 +454,7 @@ export const openTender = async (id, { onClose }) => {
     return;
   }
   currentId = id;
-  clearInterval(countdownTimer);
+  stopLiveParts();
   const current = ++loadNumber;
   renderLoading();
   sheet.open();

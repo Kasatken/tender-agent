@@ -8,7 +8,20 @@ const lifetimeMs = { info: 3500, success: 4000, error: 6000 };
 
 const iconFor = { success: 'check', error: 'info', info: 'info' };
 
+const raiseAboveDialog = () => {
+  const dialog = document.querySelector('dialog[open]');
+  const host = dialog ?? document.body;
+  if (container.parentElement === host) {
+    return;
+  }
+  host.append(container);
+  dialog?.addEventListener('close', () => document.body.append(container), { once: true });
+};
+
 const dismiss = async (element) => {
+  if (!element.isConnected) {
+    return;
+  }
   await animate(
     element,
     [
@@ -20,8 +33,26 @@ const dismiss = async (element) => {
   element.remove();
 };
 
-export const showToast = (message, kind = 'info') => {
+const actionButton = (element, { label, onClick }) =>
+  h(
+    'button',
+    {
+      class: 'toast__action',
+      type: 'button',
+      onclick: () => {
+        onClick();
+        dismiss(element);
+      },
+    },
+    label,
+  );
+
+export const showToast = (message, kind = 'info', action) => {
   const element = h('div', { class: `toast toast--${kind}` }, icon(iconFor[kind]), message);
+  if (action !== undefined) {
+    element.append(actionButton(element, action));
+  }
+  raiseAboveDialog();
   container.append(element);
   animate(
     element,
@@ -31,5 +62,6 @@ export const showToast = (message, kind = 'info') => {
     ],
     { duration: 480, easing: springEasing() },
   );
-  setTimeout(() => dismiss(element), lifetimeMs[kind] ?? lifetimeMs.info);
+  const lifetime = action === undefined ? lifetimeMs[kind] : lifetimeMs.error;
+  setTimeout(() => dismiss(element), lifetime ?? lifetimeMs.info);
 };

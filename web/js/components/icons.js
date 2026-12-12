@@ -28,6 +28,13 @@ const paths = {
     'M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1',
     'M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1',
   ],
+  folder: ['M3 7a2 2 0 0 1 2-2h4l2.5 3H19a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'],
+  bookmark: ['M7 4h10a1 1 0 0 1 1 1v15l-6-4.5L6 20V5a1 1 0 0 1 1-1z'],
+  rows: ['M4 6h16', 'M4 12h16', 'M4 18h16'],
+  eye: [
+    'M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z',
+    'M12 14.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5z',
+  ],
   check: ['M5 12.5l4.5 4.5L19 7'],
   checks: ['M2 12.5l4.5 4.5L16 7', 'M12 16l1 1 9.5-10'],
   cross: ['M7 7l10 10', 'M17 7L7 17'],
@@ -66,7 +73,7 @@ export const icon = (name, { label, className } = {}) =>
       role: label === undefined ? undefined : 'img',
       'aria-label': label,
     },
-    (paths[name] ?? []).map((d) => s('path', { d })),
+    (paths[name] ?? []).map((d) => s('path', { d, pathLength: 1 })),
   );
 
 export const hydrateIcons = (root) => {

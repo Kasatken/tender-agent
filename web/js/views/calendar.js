@@ -1,4 +1,5 @@
 import { api } from '../api.js';
+import { createEmptyState } from '../components/empty-folder.js';
 import { icon } from '../components/icons.js';
 import { h, mount } from '../core/dom.js';
 import {
@@ -43,6 +44,21 @@ const buildDayRange = (todayKey, eventKeys) => {
   return days;
 };
 
+const isWeekend = (date) => ['сб', 'вс'].includes(weekday(date).toLowerCase());
+
+const relativeDay = (key, todayKey) => {
+  const distance = Math.round((dateFromKey(key) - dateFromKey(todayKey)) / dayMs);
+  if (distance === 0) {
+    return 'сегодня';
+  }
+  if (distance === 1) {
+    return 'завтра';
+  }
+  const days = Math.abs(distance);
+  const text = `${days} ${plural(days, ['день', 'дня', 'дней'])}`;
+  return distance > 0 ? `через ${text}` : `${text} назад`;
+};
+
 const eventsLabel = (count) => `${count} ${plural(count, ['срок', 'срока', 'сроков'])}`;
 
 const eventCard = (event) => {
@@ -70,7 +86,8 @@ const eventCard = (event) => {
   );
 };
 
-const dayButton = ({ key, todayKey, selectedKey, count, onSelect }) => {
+const dayButton = ({ key, todayKey, selectedKey, events, onSelect }) => {
+  const count = events.length;
   const date = dateFromKey(key);
   const isToday = key === todayKey;
   const labelParts = [weekdayFull(date), String(dayNumber(date))];
@@ -86,13 +103,19 @@ const dayButton = ({ key, todayKey, selectedKey, count, onSelect }) => {
       : h(
           'span',
           { class: 'day__dots', 'aria-hidden': 'true' },
-          Array.from({ length: Math.min(count, 3) }, () => h('span')),
+          events.slice(0, 3).map((event) => h('span', { class: `tone--${event.readiness}` })),
         );
+  const classes = [
+    'day',
+    isToday ? 'day--today' : '',
+    key < todayKey ? 'day--past' : '',
+    isWeekend(date) ? 'day--weekend' : '',
+  ];
   return h(
     'button',
     {
       type: 'button',
-      class: isToday ? 'day day--today' : 'day',
+      class: classes.filter(Boolean).join(' '),
       'aria-pressed': String(key === selectedKey),
       'aria-label': labelParts.join(', '),
       'data-ripple': true,
@@ -105,7 +128,7 @@ const dayButton = ({ key, todayKey, selectedKey, count, onSelect }) => {
   );
 };
 
-const agendaGroup = (key, events, selectedKey) => {
+const agendaGroup = ({ key, events, selectedKey, todayKey }) => {
   const date = dateFromKey(key);
   const classes = key === selectedKey ? 'agenda__group agenda__group--selected' : 'agenda__group';
   return h(
@@ -120,18 +143,17 @@ const agendaGroup = (key, events, selectedKey) => {
       { class: 'agenda__date' },
       h('strong', null, String(dayNumber(date))),
       weekdayFull(date),
+      h('span', { class: 'agenda__relative' }, relativeDay(key, todayKey)),
     ),
     h('div', { class: 'agenda__events' }, events.map(eventCard)),
   );
 };
 
 const emptyAgenda = () =>
-  h(
-    'div',
-    { class: 'empty' },
-    h('h2', null, 'Сроков нет'),
-    h('p', null, 'Когда в подборке появятся закупки, их сроки будут здесь.'),
-  );
+  createEmptyState({
+    title: 'Сроков нет',
+    text: 'Когда в подборке появятся закупки, их сроки будут здесь.',
+  });
 
 export const renderCalendar = async (container) => {
   const page = h(
@@ -175,7 +197,7 @@ export const renderCalendar = async (container) => {
         key,
         todayKey,
         selectedKey,
-        count: groups.get(key)?.length ?? 0,
+        events: groups.get(key) ?? [],
         onSelect: (next) => select(next),
       }),
     );
@@ -198,7 +220,7 @@ export const renderCalendar = async (container) => {
     }
     mount(
       agenda,
-      eventKeys.map((key) => agendaGroup(key, groups.get(key), selectedKey)),
+      eventKeys.map((key) => agendaGroup({ key, events: groups.get(key), selectedKey, todayKey })),
     );
   };
 
@@ -261,8 +283,18 @@ export const renderCalendar = async (container) => {
     h(
       'div',
       { class: 'cal-head' },
-      weekButton(-1, 'Неделя назад', 'chevronLeft'),
       monthHeading,
+      h(
+        'button',
+        {
+          class: 'btn btn--ghost',
+          type: 'button',
+          'data-ripple': true,
+          onclick: () => select(todayKey),
+        },
+        'Сегодня',
+      ),
+      weekButton(-1, 'Неделя назад', 'chevronLeft'),
       weekButton(1, 'Неделя вперёд', 'chevronRight'),
     ),
     strip,

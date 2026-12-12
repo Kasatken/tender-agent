@@ -74,6 +74,16 @@ describe('http api', () => {
     assert.ok(body.items.every((item: any) => item.verdict.reasons.length > 0));
   });
 
+  it('names what is missing and what to check by hand for every card', async () => {
+    const { body } = await getJson('/api/overview');
+    for (const item of body.items) {
+      assert.equal(item.attention.missing.length, item.readiness.gaps);
+      assert.equal(item.attention.manual.length, item.readiness.manual);
+    }
+    const server = body.items.find((item: any) => item.registryNumber === '32615498765');
+    assert.match(server.attention.missing[0], /^Лицензия ФСБ/);
+  });
+
   it('filters by law, text and relevance, and paginates', async () => {
     const byLaw = await getJson('/api/overview?law=223-FZ');
     assert.ok(byLaw.body.items.every((item: any) => item.law === '223-FZ'));

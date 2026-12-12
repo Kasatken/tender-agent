@@ -51,7 +51,14 @@
   view-transition-name: none;
 }
 
-.vt-list .tcard {
+.vt-theme *,
+.vt-theme *::before,
+.vt-theme *::after {
+  transition: none !important;
+}
+
+.vt-list .tcard,
+.vt-list .trow {
   view-transition-name: var(--vt-name);
   view-transition-class: card;
 }
@@ -59,6 +66,14 @@
 ::view-transition-group(.card) {
   animation-duration: 460ms;
   animation-timing-function: var(--spring);
+}
+
+::view-transition-old(.card),
+::view-transition-new(.card) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: left top;
 }
 
 ::view-transition-new(.card):only-child {
@@ -112,6 +127,22 @@
   to {
     background-position: -150% 0;
   }
+}
+
+@keyframes draw {
+  from {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+  }
+  to {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
+  }
+}
+
+.rail__link[aria-current='page'] .icon path,
+.toast--success .icon path {
+  animation: draw 560ms var(--ease-out);
 }
 
 .confetti {

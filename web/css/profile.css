@@ -40,7 +40,7 @@
 }
 
 .field__error {
-  color: var(--coral);
+  color: var(--alert-text);
   font-size: 13px;
   font-weight: 600;
   animation: rise-in var(--duration) var(--ease-out);
@@ -116,11 +116,6 @@
   color: var(--text-muted);
 }
 
-.chip button:hover {
-  background: var(--line);
-  color: var(--text);
-}
-
 .chips input {
   flex: 1 1 140px;
   min-width: 120px;
@@ -157,7 +152,31 @@
 }
 
 .toggle-chips button:active {
-  transform: scale(0.94);
+  transform: scale(0.96);
+}
+
+.toggle-chips button::before {
+  content: '';
+  display: inline-block;
+  width: 0;
+  height: 0.5em;
+  margin-right: -2px;
+  border: solid currentColor;
+  border-width: 0 0 2px 2px;
+  opacity: 0;
+  transform: translateY(-0.18em) rotate(-45deg) scale(0);
+  transition:
+    width var(--duration) var(--ease-out),
+    margin-right var(--duration) var(--ease-out),
+    opacity var(--duration-fast) var(--ease-out),
+    transform var(--duration-slow) var(--spring);
+}
+
+.toggle-chips button[aria-pressed='true']::before {
+  width: 0.85em;
+  margin-right: var(--space-2);
+  opacity: 1;
+  transform: translateY(-0.18em) rotate(-45deg) scale(1);
 }
 
 .toggle-chips button[aria-pressed='true'] {
@@ -205,7 +224,7 @@
 }
 
 .validity--bad {
-  color: var(--coral-deep);
+  color: var(--alert-text);
 }
 
 .savebar {
@@ -234,13 +253,20 @@
   color: var(--inverse-text);
 }
 
-.savebar .btn--ghost:hover {
-  background: color-mix(in srgb, var(--inverse-text) 10%, transparent);
-}
-
 .savebar .btn--save {
   background: var(--lime);
   color: var(--ink);
+}
+
+@media (hover: hover) {
+  .chip button:hover {
+    background: var(--line);
+    color: var(--text);
+  }
+
+  .savebar .btn--ghost:hover {
+    background: color-mix(in srgb, var(--inverse-text) 10%, transparent);
+  }
 }
 
 @media (max-width: 1100px) {

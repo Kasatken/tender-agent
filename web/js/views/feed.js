@@ -1,12 +1,13 @@
 import { api } from '../api.js';
-import { createReadinessDonut } from '../components/readiness-donut.js';
+import { createEmptyState } from '../components/empty-folder.js';
 import { icon } from '../components/icons.js';
+import { createReadinessBar } from '../components/readiness-bar.js';
 import { createSegmented } from '../components/segmented.js';
-import { cardState, createTenderCard } from '../components/tender-card.js';
+import { cardState, createTenderCard, createTenderRow } from '../components/tender-card.js';
 import { h, mount } from '../core/dom.js';
 import { moneyCompact, percent, plural } from '../core/format.js';
-import { countUp, viewTransition } from '../core/motion.js';
-import { session } from '../core/storage.js';
+import { animate, countUp, easeOut, viewTransition } from '../core/motion.js';
+import { local, session } from '../core/storage.js';
 
 const filters = {
   law: 'all',
@@ -14,13 +15,21 @@ const filters = {
   query: '',
   readiness: undefined,
   sort: 'score',
+  layout: local.get('feed-layout') === 'rows' ? 'rows' : 'cards',
 };
 
 const searchDebounceMs = 250;
 
+const deadlineKey = ({ deadline, hoursLeft }) => {
+  if (deadline === null) {
+    return '8';
+  }
+  return hoursLeft < 0 ? `9${deadline}` : deadline;
+};
+
 const sorters = {
   score: (left, right) => right.verdict.score - left.verdict.score,
-  deadline: (left, right) => (left.deadline ?? '9999').localeCompare(right.deadline ?? '9999'),
+  deadline: (left, right) => deadlineKey(left).localeCompare(deadlineKey(right)),
   price: (left, right) => (right.nmckKopecks ?? 0) - (left.nmckKopecks ?? 0),
 };
 
@@ -53,6 +62,14 @@ const pageHeader = () =>
     ),
   );
 
+const collapse = async (element) => {
+  const from = { height: `${element.offsetHeight}px`, opacity: 1 };
+  const to = { height: '0px', opacity: 0, paddingBlock: '0px', marginBottom: '-24px' };
+  element.style.setProperty('overflow', 'hidden');
+  await animate(element, [from, to], { duration: 260, easing: easeOut });
+  element.remove();
+};
+
 const demoBanner = () => {
   if (session.get('demo-banner') === 'hidden') {
     return null;
@@ -65,8 +82,8 @@ const demoBanner = () => {
       'p',
       null,
       h('strong', null, 'Демо-данные. '),
-      'Источник ЕИС ещё не подключён, поэтому закупки сгенерированы. ',
-      'Подбор, проверка цитат и чек-листы работают по-настоящему.',
+      'Источник ЕИС ещё не подключён. ',
+      'Закупки сгенерированы, а подбор и проверка цитат настоящие.',
     ),
   );
   const close = h(
@@ -77,7 +94,7 @@ const demoBanner = () => {
       'aria-label': 'Скрыть уведомление',
       onclick: () => {
         session.set('demo-banner', 'hidden');
-        banner.remove();
+        collapse(banner);
       },
     },
     icon('close'),
@@ -86,58 +103,57 @@ const demoBanner = () => {
   return banner;
 };
 
-const metricTile = ({ label, value, caption, tone }) =>
+const summaryFact = (label, value, { caption, tone } = {}) =>
   h(
     'div',
-    {
-      class: tone === undefined ? 'metric-tile metric' : `metric-tile metric metric-tile--${tone}`,
-    },
-    h('span', { class: 'metric__label' }, label),
-    value,
-    caption === undefined ? null : h('span', { class: 'metric__label' }, caption),
+    { class: tone === undefined ? 'summary__fact' : `summary__fact summary__fact--${tone}` },
+    h('dt', null, label),
+    h('dd', null, value, caption === undefined ? null : h('small', null, caption)),
   );
 
-const metricsPanel = (stats, meta) => {
-  const nmck = h('span', { class: 'metric__value' }, moneyCompact(0));
-  const closing = h('span', { class: 'metric__value' }, '0');
+const summaryPanel = (stats, meta, readinessBar) => {
+  const relevant = h('strong', null, '0');
+  const nmck = h('span', null, moneyCompact(0));
+  const closing = h('span', null, '0');
   const { total, verified } = meta.verification;
+  countUp(relevant, stats.relevant);
   countUp(nmck, stats.relevantNmckKopecks, { format: moneyCompact, duration: 1100 });
   countUp(closing, stats.closingIn72h);
+  const noun = plural(stats.relevant, ['подходит', 'подходят', 'подходят']);
   return h(
     'section',
-    { class: 'panel metrics', 'aria-label': 'Ключевые показатели' },
+    { class: 'panel summary', 'aria-label': 'Сводка по подборке' },
     h(
       'div',
-      { class: 'metric' },
-      h('span', { class: 'metric__label' }, 'НМЦК подходящих закупок'),
-      nmck,
+      { class: 'summary__top' },
+      h('p', { class: 'summary__lead' }, relevant, h('span', null, `${noun} из ${stats.total}`)),
+      h(
+        'dl',
+        { class: 'summary__facts' },
+        summaryFact('На сумму', nmck),
+        summaryFact('Закрываются за 72 часа', closing, {
+          tone: stats.closingIn72h > 0 ? 'alert' : undefined,
+        }),
+        summaryFact('Цитаты подтверждены', total === 0 ? '—' : percent(verified / total), {
+          caption: `${verified} из ${total}`,
+          tone: 'ok',
+        }),
+      ),
     ),
-    h(
-      'div',
-      { class: 'metric-row' },
-      metricTile({
-        label: 'Закрываются за 72 часа',
-        value: closing,
-        tone: stats.closingIn72h > 0 ? 'alert' : undefined,
-      }),
-      metricTile({
-        label: 'Цитаты подтверждены',
-        value: h('span', { class: 'metric__value' }, total === 0 ? '—' : percent(verified / total)),
-        caption: `${verified} из ${total}, остальные отброшены`,
-        tone: 'ok',
-      }),
-    ),
+    readinessBar,
   );
 };
 
 const emptyState = (onReset) =>
-  h(
-    'div',
-    { class: 'empty enter' },
-    h('h2', null, 'Ничего не нашлось'),
-    h('p', null, 'Попробуйте другой запрос или сбросьте фильтры.'),
-    h('button', { class: 'btn btn--ghost', type: 'button', onclick: onReset }, 'Сбросить фильтры'),
-  );
+  createEmptyState({
+    title: 'В папке пусто',
+    text: 'По этим фильтрам закупок нет. Измените запрос или сбросьте фильтры.',
+    action: h(
+      'button',
+      { class: 'btn btn--ghost', type: 'button', onclick: onReset },
+      'Сбросить фильтры',
+    ),
+  });
 
 const errorState = (message, onRetry) =>
   h(
@@ -148,16 +164,18 @@ const errorState = (message, onRetry) =>
     h('button', { class: 'btn btn--primary', type: 'button', onclick: onRetry }, 'Повторить'),
   );
 
-const skeletons = (count, height) =>
-  Array.from({ length: count }, () => h('div', { class: 'skeleton', style: { height } }));
+const folderSkeletons = (count) =>
+  Array.from({ length: count }, () =>
+    h('div', { class: 'skeleton-folder' }, h('div', { class: 'skeleton' })),
+  );
 
 export const renderFeed = async (container, { meta }) => {
-  const overviewSlot = h('div', { class: 'overview' }, skeletons(2, '260px'));
-  const cardsSlot = h('div', { class: 'cards', 'aria-busy': 'true' }, skeletons(4, '260px'));
+  const overviewSlot = h('div', null, h('div', { class: 'skeleton', style: { height: '200px' } }));
+  const cardsSlot = h('div', { class: 'cards', 'aria-busy': 'true' }, folderSkeletons(4));
   const resultCount = h('p', { class: 'result-count', 'aria-live': 'polite' });
   let latest;
   let renderedStats = '';
-  let donut;
+  let readinessBar;
   let requestNumber = 0;
   let searchTimer;
 
@@ -166,11 +184,13 @@ export const renderFeed = async (container, { meta }) => {
     const noun = plural(items.length, ['закупка', 'закупки', 'закупок']);
     resultCount.textContent = `${items.length} ${noun}`;
     cardsSlot.removeAttribute('aria-busy');
+    cardsSlot.classList.toggle('cards--rows', filters.layout === 'rows');
     if (items.length === 0) {
       mount(cardsSlot, emptyState(resetFilters));
       return;
     }
-    const cards = items.map((item, index) => createTenderCard(item, index));
+    const createItem = filters.layout === 'rows' ? createTenderRow : createTenderCard;
+    const cards = items.map((item, index) => createItem(item, index, filters.query));
     if (entrance) {
       cards.forEach((card) => card.classList.add('enter'));
     }
@@ -183,7 +203,7 @@ export const renderFeed = async (container, { meta }) => {
 
   const selectReadiness = (state) => {
     filters.readiness = filters.readiness === state ? undefined : state;
-    donut.highlight(filters.readiness);
+    readinessBar.highlight(filters.readiness);
     morphCards();
   };
 
@@ -193,15 +213,9 @@ export const renderFeed = async (container, { meta }) => {
       return;
     }
     renderedStats = statsKey;
-    donut = createReadinessDonut({ stats: latest.stats, onSelect: selectReadiness });
-    donut.highlight(filters.readiness);
-    const donutPanel = h(
-      'section',
-      { class: 'panel', 'aria-labelledby': 'overview-title' },
-      h('h2', { class: 'panel__title', id: 'overview-title' }, 'Готовность по подборке'),
-      donut.element,
-    );
-    mount(overviewSlot, donutPanel, metricsPanel(latest.stats, meta));
+    readinessBar = createReadinessBar({ stats: latest.stats, onSelect: selectReadiness });
+    readinessBar.highlight(filters.readiness);
+    mount(overviewSlot, summaryPanel(latest.stats, meta, readinessBar.element));
   };
 
   const load = async () => {
@@ -285,13 +299,28 @@ export const renderFeed = async (container, { meta }) => {
     },
   });
 
+  const layoutControl = createSegmented({
+    label: 'Вид списка',
+    value: filters.layout,
+    options: [
+      { value: 'cards', label: 'Папки', icon: 'grid' },
+      { value: 'rows', label: 'Компактный список', icon: 'rows' },
+    ],
+    onChange: (layout) => {
+      filters.layout = layout;
+      local.set('feed-layout', layout);
+      morphCards();
+    },
+  });
+
   const resetFilters = () => {
     filters.query = '';
     filters.readiness = undefined;
     filters.onlyRelevant = false;
     searchInput.value = '';
+    lawControl.select('all');
     relevantToggle.setAttribute('aria-pressed', 'false');
-    donut?.highlight(undefined);
+    readinessBar?.highlight(undefined);
     load();
   };
 
@@ -321,7 +350,12 @@ export const renderFeed = async (container, { meta }) => {
       meta.demo ? demoBanner() : null,
       overviewSlot,
       h('div', { class: 'toolbar' }, lawControl, relevantToggle, search),
-      h('div', { class: 'list-head' }, resultCount, sortControl),
+      h(
+        'div',
+        { class: 'list-head' },
+        resultCount,
+        h('div', { class: 'list-head__controls' }, sortControl, layoutControl),
+      ),
       cardsSlot,
     ),
   );

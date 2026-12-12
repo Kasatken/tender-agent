@@ -2,6 +2,7 @@ import { api } from './api.js';
 import { hydrateIcons } from './components/icons.js';
 import { installRipple } from './components/ripple.js';
 import { installThemeToggles } from './components/theme-toggle.js';
+import { installWorkBadge } from './components/work-badge.js';
 import { h, mount } from './core/dom.js';
 import { startRouter } from './router.js';
 
@@ -25,6 +26,7 @@ const start = async () => {
   hydrateIcons(document);
   installRipple();
   installThemeToggles();
+  installWorkBadge();
   const meta = await api.meta().catch(() => fallbackMeta);
   renderBotCard(meta);
   startRouter(meta);

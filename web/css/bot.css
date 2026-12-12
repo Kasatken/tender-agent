@@ -1,7 +1,7 @@
 .chat {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
-  height: min(760px, calc(100dvh - 180px));
+  height: min(760px, calc(100dvh - 220px));
   min-height: 520px;
   overflow: hidden;
   border-radius: var(--radius-xl);
@@ -164,6 +164,14 @@
   height: 16px;
 }
 
+.bubble--out .bubble__meta .icon path {
+  animation: draw 360ms var(--ease-out) 320ms both;
+}
+
+.bubble--out .bubble__meta .icon path:last-child {
+  animation-delay: 620ms;
+}
+
 .bubble--typing {
   display: inline-flex;
   gap: 5px;
@@ -227,12 +235,8 @@
     transform var(--duration) var(--spring);
 }
 
-.commands button:hover {
-  background: var(--surface-2);
-}
-
 .commands button:active {
-  transform: scale(0.94);
+  transform: scale(0.96);
 }
 
 .composer {
@@ -290,7 +294,7 @@
 }
 
 .send-btn:active {
-  transform: scale(0.88);
+  transform: scale(0.96);
 }
 
 .chat-hint {
@@ -298,10 +302,16 @@
   font-size: 14px;
 }
 
+@media (hover: hover) {
+  .commands button:hover {
+    background: var(--surface-2);
+  }
+}
+
 @media (max-width: 860px) {
   .chat {
-    height: calc(100dvh - 210px);
-    min-height: 420px;
+    height: calc(100dvh - 296px);
+    min-height: 360px;
     border-radius: var(--radius-l);
   }
 

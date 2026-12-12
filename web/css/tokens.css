@@ -8,7 +8,10 @@
   --line: #2e3b5e;
   --text: #eef2fb;
   --text-muted: #9aa6c2;
-  --text-faint: #6f7c9c;
+  --text-faint: #8b97b8;
+  --accent-text: #b5e263;
+  --alert-text: #ff9a7e;
+  --mark: rgb(198 240 124 / 0.32);
   --inverse-bg: #eef2fb;
   --inverse-text: #101828;
   --muted-card: #263150;
@@ -29,9 +32,12 @@
   --lavender: #cbbdf0;
   --cyan: #63d6ee;
   --amber: #f7cd5d;
-  --sheet-bg: #f6f7fa;
-  --sheet-card: #ffffff;
-  --sheet-muted: #5d6780;
+  --paper: #f6f7fa;
+  --sheet-bg: #131b2e;
+  --sheet-card: #1c2640;
+  --sheet-soft: #263150;
+  --sheet-line: #34416a;
+  --sheet-muted: #9aa6c2;
 
   --radius-xl: 32px;
   --radius-l: 24px;
@@ -91,7 +97,17 @@
   --line: #d6dce8;
   --text: #101828;
   --text-muted: #56627c;
-  --text-faint: #8a94ab;
+  --text-faint: #667088;
+  --accent-text: #47730c;
+  --alert-text: #b93a15;
+  --mark: rgb(198 240 124 / 0.75);
+
+  --paper: #ffffff;
+  --sheet-bg: #f6f7fa;
+  --sheet-card: #ffffff;
+  --sheet-soft: #e6e9f0;
+  --sheet-line: #d3d8e3;
+  --sheet-muted: #5d6780;
   --inverse-bg: #101828;
   --inverse-text: #ffffff;
   --muted-card: #e2e7f0;

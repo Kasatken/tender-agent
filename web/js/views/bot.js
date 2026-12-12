@@ -90,7 +90,7 @@ export const renderBot = async (container, { meta }) => {
     }
   };
 
-  const send = async (text) => {
+  const send = async (text, { keepFocus = true } = {}) => {
     const message = text.trim();
     if (message === '' || busy) {
       return;
@@ -113,7 +113,9 @@ export const renderBot = async (container, { meta }) => {
     } finally {
       setTyping(false);
       busy = false;
-      input.focus();
+      if (keepFocus) {
+        input.focus();
+      }
     }
   };
 
@@ -165,7 +167,6 @@ export const renderBot = async (container, { meta }) => {
           h('p', null, 'Подборка и напоминания о сроках прямо в мессенджере'),
         ),
       ),
-      h('p', { class: 'chat-hint' }, hint),
       h(
         'section',
         { class: 'chat enter', 'aria-label': 'Симулятор чата' },
@@ -173,9 +174,10 @@ export const renderBot = async (container, { meta }) => {
         feed,
         h('div', { class: 'chat__composer' }, commandButtons, composer),
       ),
+      h('p', { class: 'chat-hint' }, hint),
     ),
   );
 
-  await send('/start');
+  await send('/start', { keepFocus: false });
   return undefined;
 };

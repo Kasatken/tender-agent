@@ -1,14 +1,17 @@
 import { h } from '../core/dom.js';
-import { countdown, dateShort, lawLabel, money, plural, time } from '../core/format.js';
+import { countdown, dateShort, lawLabel, money, percent, plural, time } from '../core/format.js';
+import { createChecklistRing } from './checklist-ring.js';
+import { highlightMatch } from './highlight.js';
 import { icon } from './icons.js';
-import { createScoreRing } from './score-ring.js';
+import { canTakeToWork, createWorkIconButton } from './work-button.js';
 
 const urgentHours = 72;
+const maxNotes = 2;
 
 export const cardState = (item) =>
   item.verdict.kind === 'ineligible' ? 'ineligible' : item.readiness.state;
 
-const tabLabel = (item) => {
+export const stateLabel = (item) => {
   switch (cardState(item)) {
     case 'ready':
       return 'Готово к подаче';
@@ -25,104 +28,155 @@ const tabLabel = (item) => {
   }
 };
 
-const deadlinePill = (item) => {
+const deadlineText = (item) => {
+  if (item.hoursLeft < 0) {
+    return 'Подача завершена';
+  }
+  return item.hoursLeft < urgentHours
+    ? `осталось ${countdown(item.hoursLeft)}`
+    : `до ${dateShort(item.deadline)}, ${time(item.deadline)}`;
+};
+
+export const deadlinePill = (item) => {
   if (item.deadline === null) {
     return null;
   }
-  if (item.hoursLeft < 0) {
-    return h('span', { class: 'tcard__deadline' }, 'Подача завершена');
-  }
-  if (item.hoursLeft < urgentHours) {
-    return h(
-      'span',
-      { class: 'tcard__deadline tcard__deadline--urgent' },
-      icon('clock'),
-      `осталось ${countdown(item.hoursLeft)}`,
-    );
-  }
+  const passed = item.hoursLeft < 0;
+  const urgent = !passed && item.hoursLeft < urgentHours;
   return h(
     'span',
-    { class: 'tcard__deadline' },
-    icon('clock'),
-    `до ${dateShort(item.deadline)}, ${time(item.deadline)}`,
+    { class: urgent ? 'deadline deadline--urgent' : 'deadline' },
+    passed ? null : icon('clock'),
+    deadlineText(item),
   );
 };
 
-const checklistProgress = ({ covered, total }) => {
-  if (total === 0) {
-    return h(
-      'div',
-      { class: 'progress' },
-      h('span', { class: 'progress__label' }, 'Документация ещё не разобрана'),
-    );
+const notesOf = (item) => {
+  switch (cardState(item)) {
+    case 'ineligible':
+      return { iconName: 'cross', label: 'Причины', texts: item.verdict.reasons };
+    case 'gaps':
+      return { iconName: 'cross', label: 'Чего не хватает', texts: item.attention.missing };
+    case 'manual':
+      return { iconName: 'eye', label: 'Проверить вручную', texts: item.attention.manual };
+    case 'ready':
+      return {
+        iconName: 'check',
+        label: 'Готовность',
+        texts: ['Обязательные пункты закрыты профилем'],
+      };
+    default:
+      return { iconName: 'sparkles', label: 'Анализ', texts: ['Документация ещё не разобрана'] };
   }
-  const fill = h('div', {
-    class: 'progress__fill',
-    style: { '--progress': String(covered / total) },
-  });
-  return h(
-    'div',
-    { class: 'progress' },
-    h(
-      'span',
-      { class: 'progress__label' },
-      h('span', null, 'Чек-лист'),
-      h('span', null, `${covered} из ${total} есть`),
-    ),
-    h('div', { class: 'progress__track', 'aria-hidden': 'true' }, fill),
-  );
 };
 
-const ineligibilityReasons = (item) =>
-  h(
-    'ul',
-    { class: 'reasons' },
-    item.verdict.reasons.slice(0, 2).map((reason) => h('li', null, reason)),
-  );
+export const createNotes = (item, limit = maxNotes) => {
+  const { iconName, label, texts } = notesOf(item);
+  const hidden = texts.length - limit;
+  const rows = texts.slice(0, limit).map((text, index) => {
+    const suffix = hidden > 0 && index === limit - 1 ? h('b', null, ` +${hidden}`) : null;
+    return h('li', null, icon(iconName), h('span', { title: text }, text), suffix);
+  });
+  return h('ul', { class: 'notes', 'aria-label': label }, rows);
+};
+
+const transitionName = (id) => `card-${id.replace(/[^a-zA-Z0-9-]/g, '-')}`;
+
+export const cardStyle = (id, index) => ({
+  '--index': String(index),
+  '--vt-name': transitionName(id),
+});
+
+export const tenderHref = (id) => `#/tender/${encodeURIComponent(id)}`;
+
+const workButton = (item) => (canTakeToWork(item) ? createWorkIconButton(item) : null);
 
 const facts = (item) =>
   h(
     'div',
     { class: 'tcard__facts' },
+    h('strong', { class: 'tcard__price' }, money(item.nmckKopecks)),
     h('span', { class: 'fact' }, lawLabel(item.law)),
-    h('span', { class: 'fact' }, money(item.nmckKopecks)),
     item.customer.region === null ? null : h('span', { class: 'fact' }, item.customer.region),
+    item.verdict.kind === 'relevant'
+      ? h('span', { class: 'fact' }, `Совпадение ${percent(item.verdict.score)}`)
+      : null,
   );
 
-const transitionName = (id) => `card-${id.replace(/[^a-zA-Z0-9-]/g, '-')}`;
-
-export const createTenderCard = (item, index) => {
+export const createTenderCard = (item, index, query = '') => {
   const state = cardState(item);
-  const footer =
-    state === 'ineligible' ? ineligibilityReasons(item) : checklistProgress(item.readiness);
-  const heading = h(
-    'div',
-    { class: 'tcard__head' },
-    createScoreRing(item.verdict.score),
-    h(
-      'div',
-      null,
-      h('h3', { class: 'tcard__title' }, item.title),
-      h('p', { class: 'tcard__customer' }, item.customer.name),
-    ),
-  );
-  const arrow = h('span', { class: 'arrow-btn', 'aria-hidden': 'true' }, icon('arrow'));
-
   return h(
-    'a',
-    {
-      class: `tcard tcard--${state}`,
-      href: `#/tender/${encodeURIComponent(item.id)}`,
-      style: { '--index': String(index), '--vt-name': transitionName(item.id) },
-    },
-    h('span', { class: 'tcard__tab' }, tabLabel(item)),
+    'article',
+    { class: `tcard tone--${state}`, style: cardStyle(item.id, index) },
+    h('span', { class: 'tcard__paper', 'aria-hidden': 'true' }),
+    h('span', { class: 'tcard__tab' }, stateLabel(item)),
     deadlinePill(item),
     h(
       'div',
       { class: 'tcard__body', 'data-ripple': true },
-      heading,
+      h(
+        'div',
+        { class: 'tcard__head' },
+        createChecklistRing(state, item.readiness),
+        h(
+          'div',
+          null,
+          h(
+            'h3',
+            { class: 'tcard__title' },
+            h(
+              'a',
+              { class: 'stretched', href: tenderHref(item.id) },
+              highlightMatch(item.title, query),
+            ),
+          ),
+          h(
+            'p',
+            { class: 'tcard__customer', title: item.customer.name },
+            highlightMatch(item.customer.name, query),
+          ),
+        ),
+      ),
       facts(item),
-      h('div', { class: 'tcard__foot' }, footer, arrow),
+      h(
+        'div',
+        { class: 'tcard__foot' },
+        createNotes(item),
+        workButton(item),
+        h('span', { class: 'arrow-btn', 'aria-hidden': 'true' }, icon('arrow')),
+      ),
     ),
+  );
+};
+
+export const createTenderRow = (item, index, query = '') => {
+  const state = cardState(item);
+  return h(
+    'article',
+    { class: `trow tone--${state}`, style: cardStyle(item.id, index), 'data-ripple': true },
+    h('div', { class: 'trow__badge' }, createChecklistRing(state, item.readiness)),
+    h(
+      'div',
+      { class: 'trow__main' },
+      h(
+        'h3',
+        { class: 'trow__title' },
+        h(
+          'a',
+          { class: 'stretched', href: tenderHref(item.id) },
+          highlightMatch(item.title, query),
+        ),
+      ),
+      h(
+        'p',
+        { class: 'trow__meta' },
+        `${lawLabel(item.law)} · `,
+        highlightMatch(item.customer.name, query),
+      ),
+    ),
+    createNotes(item, 1),
+    h('strong', { class: 'trow__price' }, money(item.nmckKopecks)),
+    deadlinePill(item) ?? h('span'),
+    workButton(item) ?? h('span'),
   );
 };

@@ -33,6 +33,15 @@ const verdictDto = (entry: WorkspaceEntry) => {
   };
 };
 
+const attentionDto = (entry: WorkspaceEntry) => {
+  const items = entry.checklist?.items ?? [];
+  const manual = items.filter((item) => item.status === 'manual_check');
+  return {
+    missing: (entry.checklist?.gaps ?? []).map((item) => item.statement),
+    manual: manual.map((item) => item.statement),
+  };
+};
+
 export const tenderSummaryDto = (entry: WorkspaceEntry, now: Date) => {
   const { tender } = entry;
   const regionCode = tender.customer.regionCode;
@@ -53,6 +62,7 @@ export const tenderSummaryDto = (entry: WorkspaceEntry, now: Date) => {
     sourceUrl: tender.sourceUrl,
     verdict: verdictDto(entry),
     readiness: entry.readiness,
+    attention: attentionDto(entry),
   };
 };
 

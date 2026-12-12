@@ -6,12 +6,14 @@ import { renderCalendar } from './views/calendar.js';
 import { renderFeed } from './views/feed.js';
 import { renderProfile } from './views/profile.js';
 import { closeTender, openTender } from './views/tender.js';
+import { renderWork } from './views/work.js';
 
 const pages = {
   feed: { order: 0, render: renderFeed, title: 'Подборка', hash: '#/' },
-  calendar: { order: 1, render: renderCalendar, title: 'Сроки', hash: '#/calendar' },
-  bot: { order: 2, render: renderBot, title: 'Telegram-бот', hash: '#/bot' },
-  profile: { order: 3, render: renderProfile, title: 'Профиль компании', hash: '#/profile' },
+  work: { order: 1, render: renderWork, title: 'В работе', hash: '#/work' },
+  calendar: { order: 2, render: renderCalendar, title: 'Сроки', hash: '#/calendar' },
+  bot: { order: 3, render: renderBot, title: 'Telegram-бот', hash: '#/bot' },
+  profile: { order: 4, render: renderProfile, title: 'Профиль компании', hash: '#/profile' },
 };
 
 const maxWaitForContentMs = 300;

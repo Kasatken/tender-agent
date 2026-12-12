@@ -96,19 +96,3 @@ export const countdown = (hoursLeft) => {
 export const percent = (value) => `${Math.round(value * 100)}%`;
 
 export const lawLabel = (law) => (law === '44-FZ' ? '44-ФЗ' : '223-ФЗ');
-
-const twoDigits = (value) => String(value).padStart(2, '0');
-
-export const liveCountdown = (deadlineIso, nowMs = Date.now()) => {
-  const leftMs = new Date(deadlineIso).getTime() - nowMs;
-  if (leftMs <= 0) {
-    return 'приём заявок завершён';
-  }
-  const totalSeconds = Math.floor(leftMs / 1000);
-  const days = Math.floor(totalSeconds / 86_400);
-  const hours = Math.floor((totalSeconds % 86_400) / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const seconds = totalSeconds % 60;
-  const clock = `${twoDigits(hours)}:${twoDigits(minutes)}:${twoDigits(seconds)}`;
-  return days > 0 ? `${days} д ${clock}` : clock;
-};

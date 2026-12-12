@@ -1,4 +1,5 @@
 import { h } from '../core/dom.js';
+import { icon } from './icons.js';
 import { createSlidingIndicator } from './sliding-indicator.js';
 
 export const createSegmented = ({ label, options, value, onChange }) => {
@@ -10,15 +11,21 @@ export const createSegmented = ({ label, options, value, onChange }) => {
       {
         type: 'button',
         'aria-pressed': String(option.value === selected),
+        'aria-label': option.icon === undefined ? undefined : option.label,
+        title: option.icon === undefined ? undefined : option.label,
         dataset: { value: option.value },
         onclick: () => select(option.value),
       },
-      option.label,
+      option.icon === undefined ? option.label : icon(option.icon),
     ),
   );
   const element = h(
     'div',
-    { class: 'segmented', role: 'group', 'aria-label': label },
+    {
+      class: options[0].icon === undefined ? 'segmented' : 'segmented segmented--icons',
+      role: 'group',
+      'aria-label': label,
+    },
     thumb,
     buttons,
   );
@@ -42,5 +49,5 @@ export const createSegmented = ({ label, options, value, onChange }) => {
     onChange(selected);
   };
 
-  return element;
+  return Object.assign(element, { select });
 };
