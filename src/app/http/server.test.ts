@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { connect } from 'node:net';
 import type { AddressInfo } from 'node:net';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -9,6 +10,7 @@ import type { Server } from 'node:http';
 import { createApplication } from '../bootstrap.ts';
 import { parseConfig } from '../config.ts';
 import { silentLogger } from '../logger.ts';
+import { allowedHostnames, isAllowedHost } from './host-guard.ts';
 import { createApiRouter } from './routes.ts';
 import { resolveInside, StaticFiles } from './static-files.ts';
 import { createHttpServer } from './server.ts';
@@ -40,6 +42,7 @@ before(async () => {
     files: new StaticFiles(webRoot),
     logger: silentLogger,
     maxBodyBytes: 4096,
+    allowedHosts: allowedHostnames({ host: '127.0.0.1', publicUrl: 'https://cabinet.test' }),
   });
   server.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -152,6 +155,40 @@ describe('http api', () => {
     const method = await fetch(`${base}/api/profile`, { method: 'DELETE' });
     assert.equal(method.status, 405);
     assert.equal(method.headers.get('allow'), 'GET, PUT');
+  });
+});
+
+const rawStatus = async (target: string, host: string): Promise<string> => {
+  const socket = connect((server.address() as AddressInfo).port, '127.0.0.1');
+  socket.write(`GET ${target} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`);
+  let answer = '';
+  for await (const chunk of socket) {
+    answer += String(chunk);
+  }
+  return answer.split(' ')[1] ?? '';
+};
+
+describe('hostile requests', () => {
+  it('survives malformed request targets', async () => {
+    for (const target of ['//', '//[', '/\\', 'http://[', '*']) {
+      assert.match(await rawStatus(target, 'localhost'), /^(200|400|404)$/, target);
+    }
+    assert.equal((await getJson('/api/health')).status, 200);
+  });
+
+  it('answers only to its own host names, so DNS rebinding cannot read the profile', async () => {
+    assert.equal(await rawStatus('/api/profile', 'evil.example'), '421');
+    assert.equal(await rawStatus('/api/profile', 'localhost.evil.example:8080'), '421');
+    assert.equal(await rawStatus('/api/profile', 'localhost:8080'), '200');
+    assert.equal(await rawStatus('/api/profile', 'cabinet.test'), '200');
+  });
+
+  it('does not treat a wildcard address as a host name', () => {
+    const allowed = allowedHostnames({ host: '0.0.0.0', publicUrl: 'http://10.0.0.5:8080' });
+    assert.equal(isAllowedHost('0.0.0.0:8080', allowed), false);
+    assert.equal(isAllowedHost('10.0.0.5:8080', allowed), true);
+    assert.equal(isAllowedHost('[::1]:8080', allowed), true);
+    assert.equal(isAllowedHost(undefined, allowed), false);
   });
 });
 

@@ -17,6 +17,8 @@ export type AppConfig = {
   readonly reminderIntervalMs: number;
 };
 
+const loopbackHosts: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost', '::1']);
+
 type Env = Readonly<Record<string, string | undefined>>;
 
 const integerIn = (
@@ -66,6 +68,12 @@ export const parseConfig = (env: Env): Result<AppConfig, readonly string[]> => {
     errors.push('TELEGRAM_BOT_TOKEN does not look like a bot token');
   }
   const host = blankToUndefined(env['HOST']) ?? '127.0.0.1';
+  if (!loopbackHosts.has(host) && env['ALLOW_NETWORK_ACCESS'] !== 'true') {
+    errors.push(
+      'HOST opens the server to the network without authentication; ' +
+        'set ALLOW_NETWORK_ACCESS=true only behind a proxy that checks users',
+    );
+  }
   const publicUrl =
     blankToUndefined(env['PUBLIC_URL']) ??
     `http://${host === '0.0.0.0' ? 'localhost' : host}:${port ?? 8080}`;

@@ -48,6 +48,14 @@ const toCredential = (value: unknown): CredentialInput | undefined =>
       }
     : undefined;
 
+const parseJson = (tenantId: string, content: string): unknown => {
+  try {
+    return JSON.parse(content);
+  } catch {
+    throw new Error(`Profile file for tenant ${tenantId} is not valid JSON`);
+  }
+};
+
 const toInput = (tenantId: string, raw: unknown): ProfileInput => {
   if (!isRecord(raw) || raw['schemaVersion'] !== schemaVersion) {
     throw new Error(`Unsupported profile file for tenant ${tenantId}`);
@@ -104,7 +112,7 @@ export class JsonFileProfileStore implements ProfileRepository {
       }
       throw error;
     }
-    const created = createProfile(toInput(tenantId, JSON.parse(content)));
+    const created = createProfile(toInput(tenantId, parseJson(tenantId, content)));
     if (!created.ok) {
       const kinds = created.error.map((item) => item.kind).join(', ');
       throw new Error(`Stored profile for tenant ${tenantId} is invalid: ${kinds}`);
@@ -113,7 +121,7 @@ export class JsonFileProfileStore implements ProfileRepository {
   }
 
   async save(profile: CompanyProfile): Promise<void> {
-    await mkdir(this.directory, { recursive: true });
+    await mkdir(this.directory, { recursive: true, mode: 0o700 });
     const target = this.pathFor(profile.tenantId);
     const temporary = `${target}.${randomUUID()}.tmp`;
     await writeFile(temporary, `${JSON.stringify(toStored(profile), null, 2)}\n`, {

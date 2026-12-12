@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { createServer } from 'node:http';
 import type { Logger } from '../../modules/notifications/index.ts';
+import { isAllowedHost } from './host-guard.ts';
 import type { ApiResponse, Router } from './router.ts';
 import type { StaticFiles } from './static-files.ts';
 
@@ -10,6 +11,7 @@ export type HttpServerDeps = {
   readonly files: StaticFiles;
   readonly logger: Logger;
   readonly maxBodyBytes: number;
+  readonly allowedHosts: ReadonlySet<string>;
 };
 
 const contentSecurityPolicy = [
@@ -29,6 +31,7 @@ const securityHeaders: Readonly<Record<string, string>> = {
   'x-content-type-options': 'nosniff',
   'referrer-policy': 'no-referrer',
   'cross-origin-opener-policy': 'same-origin',
+  'cross-origin-resource-policy': 'same-origin',
   'permissions-policy': 'camera=(), microphone=(), geolocation=()',
 };
 
@@ -162,22 +165,36 @@ const handleApi = async (
   );
 };
 
+const parseRequestUrl = (request: IncomingMessage): URL => {
+  const target = request.url ?? '/';
+  const url = target.startsWith('/') ? URL.parse(`http://localhost${target}`) : null;
+  if (url === null) {
+    throw new HttpError(400, 'request.malformed_url', 'Некорректный адрес запроса');
+  }
+  return url;
+};
+
 export const createHttpServer = (deps: HttpServerDeps): Server =>
   createServer(async (request, response) => {
     const started = performance.now();
     const requestId = randomUUID();
     response.setHeader('x-request-id', requestId);
-    const url = new URL(request.url ?? '/', 'http://localhost');
+    let path = 'invalid';
     response.on('finish', () => {
       deps.logger.info('http.request', {
         requestId,
         method: request.method,
-        path: url.pathname,
+        path,
         status: response.statusCode,
         durationMs: Math.round((performance.now() - started) * 10) / 10,
       });
     });
     try {
+      if (!isAllowedHost(request.headers.host, deps.allowedHosts)) {
+        throw new HttpError(421, 'request.unknown_host', 'Неизвестный адрес сервера');
+      }
+      const url = parseRequestUrl(request);
+      path = url.pathname;
       if (url.pathname.startsWith('/api/')) {
         await handleApi(deps, request, response, url);
       } else if (request.method === 'GET' || request.method === 'HEAD') {

@@ -12,6 +12,12 @@ describe('config', () => {
     assert.deepEqual(config.value.reminderOffsetsHours, [72, 24, 3]);
   });
 
+  it('refuses to leave the loopback interface without an explicit opt-in', () => {
+    assert.equal(parseConfig({ HOST: '0.0.0.0' }).ok, false);
+    assert.equal(parseConfig({ HOST: '0.0.0.0', ALLOW_NETWORK_ACCESS: 'true' }).ok, true);
+    assert.equal(parseConfig({ HOST: 'localhost' }).ok, true);
+  });
+
   it('parses the bot settings', () => {
     const config = parseConfig({
       TELEGRAM_BOT_TOKEN: '123456:ABCdefGhIJKlmnoPQRstuVWxyz_12345',

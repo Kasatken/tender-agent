@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import type { Logger } from '../modules/notifications/index.ts';
 import { createApplication } from './bootstrap.ts';
 import { parseConfig } from './config.ts';
+import { allowedHostnames } from './http/host-guard.ts';
 import { createApiRouter } from './http/routes.ts';
 import { createHttpServer } from './http/server.ts';
 import { StaticFiles } from './http/static-files.ts';
@@ -60,6 +61,7 @@ const main = async (): Promise<void> => {
     files: new StaticFiles(webRoot),
     logger,
     maxBodyBytes: maxRequestBodyBytes,
+    allowedHosts: allowedHostnames(config),
   });
   server.headersTimeout = 15_000;
   server.requestTimeout = 30_000;

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
@@ -58,6 +58,25 @@ describe('json file profile store', () => {
     const rejected = await updateProfile(store, { ...input, okpd2: ['x'], keywords: [] });
     assert.equal(rejected.ok, false);
     assert.deepEqual(await readdir(directory), []);
+  });
+
+  it('keeps the profile readable only by the owner', async () => {
+    const directory = join(await freshDirectory(), 'nested');
+    await updateProfile(new JsonFileProfileStore(directory), input);
+    const modeOf = async (path: string) => (await stat(path)).mode & 0o777;
+    assert.equal(await modeOf(directory), 0o700);
+    assert.equal(await modeOf(join(directory, 'profile-acme%2F1.json')), 0o600);
+  });
+
+  it('does not leak the content of a broken file into the error', async () => {
+    const directory = await freshDirectory();
+    await writeFile(join(directory, 'profile-t.json'), '{"keywords":["секрет" oops');
+    await assert.rejects(new JsonFileProfileStore(directory).load('t'), (error: Error) => {
+      assert.match(error.message, /not valid JSON/);
+      assert.doesNotMatch(error.message, /секрет/);
+      assert.equal(error.cause, undefined);
+      return true;
+    });
   });
 
   it('refuses a file with an unknown schema instead of guessing', async () => {
