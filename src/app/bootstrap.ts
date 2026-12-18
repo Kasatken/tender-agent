@@ -1,4 +1,5 @@
-import type { AnalysisDraft, VerificationReport } from '../modules/analysis/index.ts';
+import { OpenRouterModel } from '../modules/analysis/adapters/openrouter-model.ts';
+import type { AnalysisDraft } from '../modules/analysis/index.ts';
 import { verifyAnalysis } from '../modules/analysis/index.ts';
 import { FixtureTenderSource } from '../modules/ingestion/adapters/fixture-tender-source.ts';
 import { MemoryTenderStore } from '../modules/ingestion/adapters/memory-tender-store.ts';
@@ -9,10 +10,11 @@ import { JsonFileProfileStore } from '../modules/profiles/adapters/json-file-pro
 import { MemoryProfileStore } from '../modules/profiles/adapters/memory-profile-store.ts';
 import type { ProfileInput, ProfileRepository } from '../modules/profiles/index.ts';
 import { updateProfile } from '../modules/profiles/index.ts';
-import type { AppConfig } from './config.ts';
+import { AnalysisJobs } from './analysis-jobs.ts';
+import type { AppConfig, OpenRouterConfig } from './config.ts';
 import { buildDemoDataset } from './demo/dataset.ts';
 import { createDocumentLibrary } from './document-library.ts';
-import type { DocumentLibrary } from './workspace.ts';
+import type { DocumentLibrary, StoredAnalysis } from './workspace.ts';
 import { Workspace } from './workspace.ts';
 
 export type VerificationTotals = { readonly total: number; readonly verified: number };
@@ -21,11 +23,20 @@ export type Application = {
   readonly workspace: Workspace;
   readonly library: DocumentLibrary;
   readonly verification: VerificationTotals;
+  readonly analysisJobs: AnalysisJobs | undefined;
+};
+
+export type ApplicationOptions = {
+  readonly fetch?: typeof fetch;
+  readonly signal?: AbortSignal;
 };
 
 const quoteOptions = { minChars: 20 };
 const ingestBatchSize = 500;
 const rankingCacheTtlMs = 30_000;
+const modelRequestTimeoutMs = 180_000;
+const maxModelInputChars = 400_000;
+const maxParallelAnalyses = 2;
 
 const ingestEverything = async (
   source: TenderSource,
@@ -64,23 +75,64 @@ const seedProfileIfMissing = async (
 const verifyDrafts = (
   drafts: ReadonlyMap<string, AnalysisDraft>,
   library: DocumentLibrary,
-): { reports: Map<string, VerificationReport>; totals: VerificationTotals } => {
-  const reports = new Map<string, VerificationReport>();
+): { analyses: Map<string, StoredAnalysis>; totals: VerificationTotals } => {
+  const analyses = new Map<string, StoredAnalysis>();
   let total = 0;
   let verified = 0;
   for (const [procurementId, draft] of drafts) {
     const report = verifyAnalysis(draft, library.pageText, quoteOptions);
-    reports.set(procurementId, report);
+    analyses.set(procurementId, { report, malformedMandatory: 0, source: { kind: 'demo' } });
     total += report.stats.total;
     verified += report.stats.verified;
   }
-  return { reports, totals: { total, verified } };
+  return { analyses, totals: { total, verified } };
+};
+
+type JobWiring = {
+  readonly settings: OpenRouterConfig;
+  readonly library: DocumentLibrary;
+  readonly analyses: Map<string, StoredAnalysis>;
+  readonly onAnalyzed: () => void;
+  readonly logger: Logger;
+  readonly now: () => Date;
+  readonly options: ApplicationOptions;
+};
+
+const createAnalysisJobs = (wiring: JobWiring): AnalysisJobs => {
+  const { settings, options } = wiring;
+  const fetchImpl = options.fetch ?? fetch;
+  const model = new OpenRouterModel({
+    apiKey: settings.apiKey,
+    model: settings.model,
+    baseUrl: settings.baseUrl,
+    zeroDataRetention: settings.zeroDataRetention,
+    maxOutputTokens: settings.maxOutputTokens,
+    requestTimeoutMs: modelRequestTimeoutMs,
+    fetch: (url, init) => fetchImpl(url, init),
+  });
+  return new AnalysisJobs({
+    model,
+    library: wiring.library,
+    store: wiring.analyses,
+    limits: {
+      maxCostPerTenderMicros: settings.maxCostPerTenderMicros,
+      maxInputChars: maxModelInputChars,
+      quote: quoteOptions,
+    },
+    totalBudgetMicros: settings.maxCostTotalMicros,
+    maxParallel: maxParallelAnalyses,
+    onAnalyzed: wiring.onAnalyzed,
+    logger: wiring.logger,
+    signal: options.signal ?? new AbortController().signal,
+    now: wiring.now,
+  });
 };
 
 export const createApplication = async (
   config: AppConfig,
   now: () => Date,
   logger: Logger,
+  options: ApplicationOptions = {},
 ): Promise<Application> => {
   const dataset = buildDemoDataset(config.tenantId, now());
 
@@ -94,7 +146,7 @@ export const createApplication = async (
   await seedProfileIfMissing(profiles, dataset.profile);
 
   const library = createDocumentLibrary(dataset.documents);
-  const { reports, totals } = verifyDrafts(dataset.drafts, library);
+  const { analyses, totals } = verifyDrafts(dataset.drafts, library);
 
   logger.info('app.bootstrapped', {
     tenders: (await store.listCurrent()).length,
@@ -107,10 +159,25 @@ export const createApplication = async (
     tenantId: config.tenantId,
     catalog: store,
     profiles,
-    reports,
+    analyses,
     library,
     now,
     cacheTtlMs: rankingCacheTtlMs,
   });
-  return { workspace, library, verification: totals };
+  const analysisJobs =
+    config.openRouter === undefined
+      ? undefined
+      : createAnalysisJobs({
+          settings: config.openRouter,
+          library,
+          analyses,
+          onAnalyzed: () => workspace.invalidate(),
+          logger,
+          now,
+          options,
+        });
+  if (analysisJobs !== undefined) {
+    logger.info('analysis.model_enabled', { model: analysisJobs.modelName });
+  }
+  return { workspace, library, verification: totals, analysisJobs };
 };

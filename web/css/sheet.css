@@ -562,6 +562,54 @@
   color: var(--sheet-muted);
 }
 
+.model {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius-m);
+  background: var(--sheet-card);
+  font-size: 14px;
+}
+
+.model__error {
+  color: var(--alert-text);
+  font-weight: 600;
+}
+
+.model__run {
+  justify-self: start;
+}
+
+.model__run[aria-busy] .icon {
+  animation: model-think 1200ms var(--ease-out) infinite alternate;
+}
+
+@keyframes model-think {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .model__run[aria-busy] .icon {
+    animation-name: model-think-move;
+  }
+
+  @keyframes model-think-move {
+    from {
+      opacity: 0.35;
+      transform: scale(0.85) rotate(-8deg);
+    }
+    to {
+      opacity: 1;
+      transform: scale(1) rotate(8deg);
+    }
+  }
+}
+
 .sheet__actions {
   position: sticky;
   bottom: 0;

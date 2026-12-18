@@ -131,12 +131,17 @@ export const buildChecklist = (
   return { items, gaps: items.filter(isGap), deadline: deadlineStatus(deadline, now) };
 };
 
-export const assessReadiness = (checklist: Checklist, report: VerificationReport): Readiness => {
+export const assessReadiness = (
+  checklist: Checklist,
+  report: VerificationReport,
+  malformedMandatory = 0,
+): Readiness => {
   const total = checklist.items.length;
   const gaps = checklist.gaps.length;
   const covered = checklist.items.filter((item) => item.status === 'covered').length;
   const manual = checklist.items.filter((item) => item.status === 'manual_check').length;
-  const unconfirmed = report.rejected.filter((item) => item.mandatory).length;
+  const rejected = report.rejected.filter((item) => item.mandatory).length;
+  const unconfirmed = rejected + malformedMandatory;
   const needsReview = manual > 0 || unconfirmed > 0 || total === 0;
   const state: ReadinessState = gaps > 0 ? 'gaps' : needsReview ? 'manual' : 'ready';
   return { state, covered, gaps, manual, unconfirmed, total };

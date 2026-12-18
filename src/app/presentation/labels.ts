@@ -1,3 +1,4 @@
+import type { AnalysisFailure } from '../../modules/analysis/index.ts';
 import type {
   DeadlineKind,
   ReadinessStatus,
@@ -137,5 +138,52 @@ export const profileErrorToField = (error: ProfileError): FieldError => {
       };
     case 'profile.credential_without_terms':
       return { field: `credentials.${error.credentialId}`, message: 'У документа нет названия' };
+  }
+};
+
+const usd = (micros: number): string => `$${(micros / 1_000_000).toFixed(2)}`;
+
+export const analysisFailureMessage = (failure: AnalysisFailure): string => {
+  switch (failure.kind) {
+    case 'model.unauthorized':
+      return 'OpenRouter не принял ключ. Проверьте OPENROUTER_API_KEY';
+    case 'model.no_credits':
+      return 'На счёте OpenRouter закончились кредиты';
+    case 'model.forbidden':
+      return 'OpenRouter отказал в доступе: запрос заблокирован модерацией или настройками ключа';
+    case 'model.rate_limited':
+      return failure.retryAfterSeconds === undefined
+        ? 'Слишком много запросов к OpenRouter. Повторите позже'
+        : `Слишком много запросов к OpenRouter. Повторите через ${failure.retryAfterSeconds} с`;
+    case 'model.unavailable':
+      return 'Модель сейчас недоступна. Повторите позже или выберите другую';
+    case 'model.unknown_model':
+      return `Модель ${failure.model} не найдена в OpenRouter. Проверьте OPENROUTER_MODEL`;
+    case 'model.unsupported':
+      return `Модель не подходит: ${failure.detail}`;
+    case 'model.rejected':
+      return `OpenRouter отклонил запрос (${failure.status})`;
+    case 'model.truncated':
+      return 'Ответ модели обрезан. Увеличьте OPENROUTER_MAX_OUTPUT_TOKENS';
+    case 'model.refused':
+      return 'Модель отказалась разбирать документацию';
+    case 'model.bad_answer':
+      return `Модель ответила не по формату: ${failure.detail}`;
+    case 'model.network':
+      return 'Нет связи с OpenRouter';
+    case 'budget.exceeded':
+      return (
+        `Исчерпан бюджет на анализ: осталось ${usd(failure.remainingMicros)}, ` +
+        `нужно до ${usd(failure.requestedMicros)}`
+      );
+    case 'analysis.no_documents':
+      return 'У закупки нет документации для анализа';
+    case 'analysis.too_large':
+      return 'Документация слишком большая для одного запроса';
+    case 'analysis.too_expensive':
+      return (
+        `Анализ может стоить до ${usd(failure.estimateMicros)}, ` +
+        `а лимит на закупку ${usd(failure.limitMicros)}`
+      );
   }
 };

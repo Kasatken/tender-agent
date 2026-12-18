@@ -29,6 +29,12 @@ export const api = {
   meta: () => request('/api/meta'),
   overview: (params) => request(`/api/overview?${new URLSearchParams(params)}`),
   tender: (id) => request(`/api/tenders/${encodeURIComponent(id)}`),
+  analyze: (id) =>
+    request(`/api/tenders/${encodeURIComponent(id)}/analysis`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    }),
   calendar: () => request('/api/calendar'),
   profile: () => request('/api/profile'),
   simulateBot: (text) =>

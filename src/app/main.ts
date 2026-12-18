@@ -44,16 +44,19 @@ const main = async (): Promise<void> => {
   const config = parsedConfig.value;
   const now = () => new Date();
 
-  const app = await createApplication(config, now, logger);
+  const shutdown = new AbortController();
+  const app = await createApplication(config, now, logger, { signal: shutdown.signal });
   const router = createApiRouter({
     workspace: app.workspace,
     library: app.library,
+    analysisJobs: app.analysisJobs,
     now,
     publicUrl: config.publicUrl,
     meta: {
       demo: true,
       botEnabled: config.telegram !== undefined,
       verification: app.verification,
+      model: app.analysisJobs?.modelName ?? null,
     },
   });
   const server = createHttpServer({
@@ -69,7 +72,6 @@ const main = async (): Promise<void> => {
   await once(server, 'listening');
   logger.info('http.listening', { url: config.publicUrl });
 
-  const shutdown = new AbortController();
   const background = startTelegram(config, app.workspace, logger, shutdown.signal);
 
   const onSignal = (signalName: string) => () => {

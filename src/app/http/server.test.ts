@@ -33,9 +33,10 @@ before(async () => {
   const router = createApiRouter({
     workspace: app.workspace,
     library: app.library,
+    analysisJobs: app.analysisJobs,
     now,
     publicUrl: 'http://localhost:8080',
-    meta: { demo: true, botEnabled: false, verification: app.verification },
+    meta: { demo: true, botEnabled: false, verification: app.verification, model: null },
   });
   server = createHttpServer({
     router,
@@ -232,5 +233,19 @@ describe('static files', () => {
     assert.equal(resolveInside('/srv/web', '/%E0%A4%A'), undefined);
     assert.equal(resolveInside('/srv/web', '/css/app.css'), '/srv/web/css/app.css');
     assert.equal(resolveInside('/srv/web', '/'), '/srv/web/index.html');
+  });
+  it('refuses a model analysis while no model is configured', async () => {
+    const overview = await getJson('/api/overview');
+    const id = overview.body.items[0].id;
+    const response = await fetch(`${base}/api/tenders/${id}/analysis`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(response.status, 409);
+    const problem: any = await response.json();
+    assert.equal(problem.error.code, 'analysis.disabled');
+    const detail = await getJson(`/api/tenders/${id}`);
+    assert.equal(detail.body.analysisJob.available, false);
   });
 });

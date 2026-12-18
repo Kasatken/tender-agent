@@ -3,12 +3,13 @@ import { replyTo } from '../../modules/notifications/index.ts';
 import { createProfile } from '../../modules/profiles/index.ts';
 import type { FieldError } from '../presentation/labels.ts';
 import { profileErrorToField } from '../presentation/labels.ts';
+import type { AnalysisJobs } from '../analysis-jobs.ts';
 import type { DocumentLibrary, Workspace } from '../workspace.ts';
 import { calendarDto } from './dto/calendar-dto.ts';
 import { isRecord } from './dto/common.ts';
 import { overviewDto, parseOverviewQuery } from './dto/overview-dto.ts';
 import { parseProfileBody, profileDto, profileOptions } from './dto/profile-dto.ts';
-import { tenderDetailDto } from './dto/tender-dto.ts';
+import { analysisJobDto, tenderDetailDto } from './dto/tender-dto.ts';
 import type { ApiRequest, ApiResponse } from './router.ts';
 import { Router } from './router.ts';
 
@@ -16,11 +17,13 @@ export type AppMeta = {
   readonly demo: boolean;
   readonly botEnabled: boolean;
   readonly verification: { readonly total: number; readonly verified: number };
+  readonly model: string | null;
 };
 
 export type ApiDeps = {
   readonly workspace: Workspace;
   readonly library: DocumentLibrary;
+  readonly analysisJobs: AnalysisJobs | undefined;
   readonly now: () => Date;
   readonly meta: AppMeta;
   readonly publicUrl: string;
@@ -47,7 +50,7 @@ const domainErrorsOf = (body: ReturnType<typeof parseProfileBody>['value']): Fie
 };
 
 const createHandlers = (deps: ApiDeps) => {
-  const { workspace, library, now } = deps;
+  const { workspace, library, analysisJobs, now } = deps;
 
   const simulatorSettings: BotSettings = {
     allowedChatIds: new Set([simulatorChatId]),
@@ -64,7 +67,29 @@ const createHandlers = (deps: ApiDeps) => {
       if (entry === undefined) {
         return problem(404, 'tender.not_found', 'Закупка не найдена');
       }
-      return ok(tenderDetailDto(entry, library, now()));
+      return ok(tenderDetailDto(entry, library, analysisJobs, now()));
+    },
+
+    analyze: async ({ params }: ApiRequest) => {
+      if (analysisJobs === undefined) {
+        return problem(
+          409,
+          'analysis.disabled',
+          'Модель не подключена: задайте OPENROUTER_API_KEY и OPENROUTER_MODEL',
+        );
+      }
+      const entry = await workspace.entry(params['id'] ?? '');
+      if (entry === undefined) {
+        return problem(404, 'tender.not_found', 'Закупка не найдена');
+      }
+      if (entry.verdict.kind === 'ineligible') {
+        return problem(409, 'analysis.ineligible', 'Компания не может участвовать в этой закупке');
+      }
+      const started = analysisJobs.start(entry);
+      return {
+        status: started.kind === 'started' ? 202 : 200,
+        body: { started: started.kind, job: analysisJobDto(entry, analysisJobs) },
+      };
     },
 
     calendar: async () => ok(calendarDto(await workspace.entries(), now())),
@@ -103,6 +128,7 @@ export const createApiRouter = (deps: ApiDeps): Router => {
     .on('GET', '/api/meta', async () => ok(deps.meta))
     .on('GET', '/api/overview', handlers.overview)
     .on('GET', '/api/tenders/:id', handlers.tender)
+    .on('POST', '/api/tenders/:id/analysis', handlers.analyze)
     .on('GET', '/api/calendar', handlers.calendar)
     .on('GET', '/api/profile', handlers.readProfile)
     .on('PUT', '/api/profile', handlers.saveProfile)

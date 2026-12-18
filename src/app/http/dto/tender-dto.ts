@@ -14,6 +14,7 @@ import {
   riskLabels,
   securityKindLabels,
 } from '../../presentation/labels.ts';
+import type { AnalysisJobs } from '../../analysis-jobs.ts';
 import type { DocumentLibrary, WorkspaceEntry } from '../../workspace.ts';
 import { hoursUntil } from './common.ts';
 
@@ -141,7 +142,47 @@ const analysisDto = (
   };
 };
 
-export const tenderDetailDto = (entry: WorkspaceEntry, library: DocumentLibrary, now: Date) => {
+const sourceDto = (entry: WorkspaceEntry) => {
+  const source = entry.analysis?.source;
+  if (source === undefined) {
+    return null;
+  }
+  return source.kind === 'demo'
+    ? { kind: 'demo' }
+    : {
+        kind: 'model',
+        model: source.model,
+        costUsd: Math.round(source.costMicros / 100) / 10_000,
+        analyzedAt: source.analyzedAt.toISOString(),
+      };
+};
+
+export const analysisJobDto = (entry: WorkspaceEntry, jobs: AnalysisJobs | undefined) => {
+  if (jobs === undefined) {
+    return {
+      available: false,
+      state: 'idle',
+      message: null,
+      model: null,
+      source: sourceDto(entry),
+    };
+  }
+  const job = jobs.status(entry.id);
+  return {
+    available: entry.verdict.kind === 'relevant',
+    state: job.state,
+    message: job.state === 'failed' ? job.message : null,
+    model: jobs.modelName,
+    source: sourceDto(entry),
+  };
+};
+
+export const tenderDetailDto = (
+  entry: WorkspaceEntry,
+  library: DocumentLibrary,
+  jobs: AnalysisJobs | undefined,
+  now: Date,
+) => {
   const { tender, report } = entry;
   return {
     ...tenderSummaryDto(entry, now),
@@ -155,5 +196,6 @@ export const tenderDetailDto = (entry: WorkspaceEntry, library: DocumentLibrary,
       url: document.url,
     })),
     analysis: report === undefined ? null : analysisDto(entry, report, library),
+    analysisJob: analysisJobDto(entry, jobs),
   };
 };

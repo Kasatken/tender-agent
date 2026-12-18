@@ -6,6 +6,16 @@ export type TelegramConfig = {
   readonly allowedChatIds: ReadonlySet<number>;
 };
 
+export type OpenRouterConfig = {
+  readonly apiKey: string;
+  readonly model: string;
+  readonly baseUrl: string;
+  readonly zeroDataRetention: boolean;
+  readonly maxOutputTokens: number;
+  readonly maxCostPerTenderMicros: number;
+  readonly maxCostTotalMicros: number;
+};
+
 export type AppConfig = {
   readonly host: string;
   readonly port: number;
@@ -13,6 +23,7 @@ export type AppConfig = {
   readonly dataDir: string | undefined;
   readonly tenantId: string;
   readonly telegram: TelegramConfig | undefined;
+  readonly openRouter: OpenRouterConfig | undefined;
   readonly reminderOffsetsHours: readonly number[];
   readonly reminderIntervalMs: number;
 };
@@ -42,6 +53,68 @@ const listOfIntegers = (raw: string | undefined): readonly number[] | undefined 
   return values.every((value) => Number.isSafeInteger(value)) ? values : undefined;
 };
 
+const usdToMicros = (raw: string | undefined, fallback: number): number | undefined => {
+  if (raw === undefined || raw.trim() === '') {
+    return Math.round(fallback * 1_000_000);
+  }
+  const value = Number(raw.replace(',', '.'));
+  return Number.isFinite(value) && value > 0 && value <= 1000
+    ? Math.round(value * 1_000_000)
+    : undefined;
+};
+
+const isLoopbackUrl = (url: URL): boolean =>
+  ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+
+const parseOpenRouter = (env: Env, errors: string[]): OpenRouterConfig | undefined => {
+  const apiKey = blankToUndefined(env['OPENROUTER_API_KEY']);
+  if (apiKey === undefined) {
+    return undefined;
+  }
+  const failed = errors.length;
+  if (!/^sk-or-[\w-]{20,}$/.test(apiKey)) {
+    errors.push('OPENROUTER_API_KEY does not look like an OpenRouter key');
+  }
+  const model = blankToUndefined(env['OPENROUTER_MODEL']);
+  if (model === undefined || !/^[\w.-]+\/[\w.:-]+$/.test(model)) {
+    errors.push('OPENROUTER_MODEL must name a model, for example anthropic/claude-sonnet-4.5');
+  }
+  const baseUrl = (
+    blankToUndefined(env['OPENROUTER_BASE_URL']) ?? 'https://openrouter.ai/api/v1'
+  ).replace(/\/+$/, '');
+  const parsedBase = URL.parse(baseUrl);
+  if (parsedBase === null || (parsedBase.protocol !== 'https:' && !isLoopbackUrl(parsedBase))) {
+    errors.push('OPENROUTER_BASE_URL must be an https URL');
+  }
+  const maxOutputTokens = integerIn(env['OPENROUTER_MAX_OUTPUT_TOKENS'], 8000, 512, 64_000);
+  const perTender = usdToMicros(env['OPENROUTER_MAX_COST_PER_TENDER_USD'], 0.1);
+  const total = usdToMicros(env['OPENROUTER_MAX_COST_TOTAL_USD'], 2);
+  if (maxOutputTokens === undefined) {
+    errors.push('OPENROUTER_MAX_OUTPUT_TOKENS must be an integer between 512 and 64000');
+  }
+  if (perTender === undefined || total === undefined) {
+    errors.push('OPENROUTER_MAX_COST_*_USD must be positive amounts in US dollars');
+  }
+  if (
+    errors.length > failed ||
+    model === undefined ||
+    maxOutputTokens === undefined ||
+    perTender === undefined ||
+    total === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    apiKey,
+    model,
+    baseUrl,
+    zeroDataRetention: env['OPENROUTER_ZDR'] === 'true',
+    maxOutputTokens,
+    maxCostPerTenderMicros: perTender,
+    maxCostTotalMicros: total,
+  };
+};
+
 const blankToUndefined = (raw: string | undefined): string | undefined =>
   raw === undefined || raw.trim() === '' ? undefined : raw.trim();
 
@@ -67,6 +140,7 @@ export const parseConfig = (env: Env): Result<AppConfig, readonly string[]> => {
   if (token !== undefined && !/^\d+:[\w-]{20,}$/.test(token)) {
     errors.push('TELEGRAM_BOT_TOKEN does not look like a bot token');
   }
+  const openRouter = parseOpenRouter(env, errors);
   const host = blankToUndefined(env['HOST']) ?? '127.0.0.1';
   if (!loopbackHosts.has(host) && env['ALLOW_NETWORK_ACCESS'] !== 'true') {
     errors.push(
@@ -96,6 +170,7 @@ export const parseConfig = (env: Env): Result<AppConfig, readonly string[]> => {
     dataDir: blankToUndefined(env['DATA_DIR']),
     tenantId: blankToUndefined(env['TENANT_ID']) ?? 'demo',
     telegram: token === undefined ? undefined : { token, allowedChatIds: new Set(chatIds) },
+    openRouter,
     reminderOffsetsHours: [...new Set(offsets)].sort((left, right) => right - left),
     reminderIntervalMs: intervalMinutes * 60_000,
   });

@@ -38,4 +38,40 @@ describe('config', () => {
     });
     assert.equal(config.ok ? 0 : config.error.length, 4);
   });
+  it('leaves the model off until a key is set and checks the OpenRouter settings', () => {
+    const off = parseConfig({});
+    assert.ok(off.ok);
+    assert.equal(off.value.openRouter, undefined);
+
+    const key = 'sk-or-v1-0123456789abcdef0123456789abcdef';
+    const on = parseConfig({
+      OPENROUTER_API_KEY: key,
+      OPENROUTER_MODEL: 'anthropic/claude-sonnet-4.5',
+    });
+    assert.ok(on.ok);
+    assert.equal(on.value.openRouter?.baseUrl, 'https://openrouter.ai/api/v1');
+    assert.equal(on.value.openRouter?.maxCostPerTenderMicros, 100_000);
+    assert.equal(on.value.openRouter?.maxCostTotalMicros, 2_000_000);
+    assert.equal(on.value.openRouter?.zeroDataRetention, false);
+
+    assert.equal(parseConfig({ OPENROUTER_API_KEY: key }).ok, false);
+    assert.equal(parseConfig({ OPENROUTER_API_KEY: 'hello', OPENROUTER_MODEL: 'a/b' }).ok, false);
+    const insecure = { OPENROUTER_API_KEY: key, OPENROUTER_MODEL: 'a/b' };
+    assert.equal(
+      parseConfig({ ...insecure, OPENROUTER_BASE_URL: 'http://evil.test/v1' }).ok,
+      false,
+    );
+    assert.equal(parseConfig({ ...insecure, OPENROUTER_MAX_COST_TOTAL_USD: '-1' }).ok, false);
+    assert.equal(
+      parseConfig({ ...insecure, OPENROUTER_BASE_URL: 'http://127.0.0.1:9/v1' }).ok,
+      true,
+    );
+  });
+
+  it('never echoes the OpenRouter key in its errors', () => {
+    const key = 'sk-or-v1-0123456789abcdef0123456789abcdef';
+    const result = parseConfig({ OPENROUTER_API_KEY: key });
+    assert.equal(result.ok, false);
+    assert.ok(!JSON.stringify(result).includes(key));
+  });
 });

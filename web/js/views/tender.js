@@ -27,15 +27,19 @@ const statusIcons = {
 };
 
 const copiedStateMs = 1800;
+const analysisPollMs = 2000;
+const analysisPollLimit = 150;
 
 let onClosedCallback = () => undefined;
 let currentId;
 let loadNumber = 0;
 let stopCountdown = () => undefined;
 let titleObserver;
+let stopPolling = () => undefined;
 
 const stopLiveParts = () => {
   stopCountdown();
+  stopPolling();
   titleObserver?.disconnect();
 };
 
@@ -297,6 +301,126 @@ const verificationSection = (analysis) => {
   );
 };
 
+const isBusy = (job) => job.state === 'queued' || job.state === 'running';
+
+const costText = (usd) => (usd < 0.01 ? 'меньше цента' : `$${usd.toFixed(2)}`);
+
+const modelNote = (job) =>
+  job.source?.kind === 'model'
+    ? `Документацию разобрала модель ${job.source.model} ` +
+      `${dateTime(job.source.analyzedAt)}, стоимость ${costText(job.source.costUsd)}.`
+    : `Сейчас показан заранее подготовленный демо-разбор. Модель ${job.model} прочитает ` +
+      'документацию заново, а проверка цитат отбросит всё, что в ней не написано.';
+
+const settleAnalysis = (tender) => {
+  const job = tender.analysisJob;
+  stopCountdown();
+  titleObserver?.disconnect();
+  renderTender(tender);
+  if (job.state === 'failed') {
+    showToast(job.message, 'error');
+    return;
+  }
+  const { verified, total } = tender.analysis?.verification ?? { verified: 0, total: 0 };
+  showToast(`Разбор готов: подтверждено ${verified} из ${total} цитат`);
+};
+
+const pollAnalysis = (id) => {
+  stopPolling();
+  let attempts = 0;
+  let timer;
+  let stopped = false;
+  stopPolling = () => {
+    stopped = true;
+    clearTimeout(timer);
+  };
+  const tick = async () => {
+    attempts += 1;
+    try {
+      const tender = await api.tender(id);
+      if (stopped || currentId !== id) {
+        return;
+      }
+      if (!isBusy(tender.analysisJob)) {
+        stopPolling();
+        settleAnalysis(tender);
+        return;
+      }
+    } catch {
+      if (stopped) {
+        return;
+      }
+    }
+    if (attempts < analysisPollLimit) {
+      timer = setTimeout(tick, analysisPollMs);
+    }
+  };
+  timer = setTimeout(tick, analysisPollMs);
+};
+
+const idleLabel = (job) => (job.state === 'failed' ? 'Повторить' : 'Разобрать моделью');
+
+const modelButton = (tender) => {
+  const job = tender.analysisJob;
+  const busy = isBusy(job);
+  const label = h('span', null, busy ? 'Модель читает документацию…' : idleLabel(job));
+  const button = h(
+    'button',
+    {
+      class: 'btn btn--ghost model__run',
+      type: 'button',
+      disabled: busy,
+      'aria-busy': busy ? 'true' : undefined,
+      'data-ripple': true,
+    },
+    icon('sparkles'),
+    label,
+  );
+  const setBusy = (value) => {
+    button.disabled = value;
+    button.toggleAttribute('aria-busy', value);
+    label.textContent = value ? 'Модель читает документацию…' : idleLabel(job);
+  };
+  button.addEventListener('click', async () => {
+    setBusy(true);
+    try {
+      const answer = await api.analyze(tender.id);
+      if (answer.started === 'already_done') {
+        settleAnalysis(await api.tender(tender.id));
+        return;
+      }
+      pollAnalysis(tender.id);
+    } catch (error) {
+      setBusy(false);
+      showToast(error.message, 'error');
+    }
+  });
+  if (busy) {
+    pollAnalysis(tender.id);
+  }
+  return button;
+};
+
+const modelSection = (tender) => {
+  const job = tender.analysisJob;
+  const fromModel = job.source?.kind === 'model';
+  if (!job.available && !fromModel) {
+    return null;
+  }
+  return h(
+    'section',
+    { class: 'section' },
+    h('h3', { class: 'section__title' }, 'Разбор документации'),
+    h(
+      'div',
+      { class: 'model' },
+      h('p', null, modelNote(job)),
+      job.state === 'failed' ? h('p', { class: 'model__error', role: 'alert' }, job.message) : null,
+      fromModel ? null : modelButton(tender),
+    ),
+  );
+};
+
 const securityText = (kopecks) =>
   kopecks === null || kopecks === 0 ? 'не требуется' : money(kopecks);
 
@@ -440,6 +564,7 @@ const renderTender = (tender) => {
     risksSection(tender.analysis),
     timelineSection(tender),
     reasonsSection(tender),
+    modelSection(tender),
     verificationSection(tender.analysis),
     disclaimer(),
   ].filter((section) => section !== null);

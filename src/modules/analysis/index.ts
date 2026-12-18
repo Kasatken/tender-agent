@@ -59,3 +59,29 @@ export type {
   VerificationStats,
 } from './domain/verify-analysis.ts';
 export { verifyAnalysis, verifyCitation } from './domain/verify-analysis.ts';
+export type {
+  AnalysisFailure,
+  AnalysisLimits,
+  AnalysisOutcome,
+  AnalysisRequest,
+  AnalysisRun,
+} from './application/analyze-documents.ts';
+export { analyzeDocuments } from './application/analyze-documents.ts';
+export {
+  analysisSystemPrompt,
+  analysisUserPrompt,
+  promptVersion,
+} from './application/analysis-prompt.ts';
+export type {
+  AnalysisModel,
+  AnalysisModelError,
+  DocumentPage,
+  ModelAnswer,
+  ModelUsage,
+} from './application/ports.ts';
+export type { ParsedDraft } from './domain/draft-schema.ts';
+export {
+  analysisDraftJsonSchema,
+  draftSchemaVersion,
+  parseAnalysisDraft,
+} from './domain/draft-schema.ts';

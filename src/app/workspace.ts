@@ -1,5 +1,10 @@
 import type { Result } from '../kernel/result.ts';
-import type { Checklist, Readiness, VerificationReport } from '../modules/analysis/index.ts';
+import type {
+  Checklist,
+  DocumentPage,
+  Readiness,
+  VerificationReport,
+} from '../modules/analysis/index.ts';
 import { assessReadiness, buildChecklist } from '../modules/analysis/index.ts';
 import type { Tender, TenderCatalog } from '../modules/ingestion/index.ts';
 import { procurementId } from '../modules/ingestion/index.ts';
@@ -24,11 +29,32 @@ export type WorkspaceEntry = {
   readonly tender: Tender;
   readonly verdict: RelevanceVerdict;
   readonly report: VerificationReport | undefined;
+  readonly analysis: StoredAnalysis | undefined;
   readonly checklist: Checklist | undefined;
   readonly readiness: ReadinessSummary;
 };
 
+export type AnalysisSource =
+  | { readonly kind: 'demo' }
+  | {
+      readonly kind: 'model';
+      readonly model: string;
+      readonly costMicros: number;
+      readonly analyzedAt: Date;
+    };
+
+export type StoredAnalysis = {
+  readonly report: VerificationReport;
+  readonly malformedMandatory: number;
+  readonly source: AnalysisSource;
+};
+
+export type AnalysisLookup = {
+  readonly get: (procurementId: string) => StoredAnalysis | undefined;
+};
+
 export type DocumentLibrary = {
+  readonly pages: (tender: Tender) => readonly DocumentPage[];
   readonly documentName: (documentId: string) => string | undefined;
   readonly pageText: (documentId: string, page: number) => string | undefined;
   readonly fullText: (tender: Tender) => string;
@@ -38,7 +64,7 @@ export type WorkspaceDeps = {
   readonly tenantId: string;
   readonly catalog: TenderCatalog;
   readonly profiles: ProfileRepository;
-  readonly reports: ReadonlyMap<string, VerificationReport>;
+  readonly analyses: AnalysisLookup;
   readonly library: DocumentLibrary;
   readonly now: () => Date;
   readonly cacheTtlMs: number;
@@ -176,7 +202,8 @@ export class Workspace implements BotQueries {
     );
     const entries = ranked.map(({ tender, verdict }): WorkspaceEntry => {
       const id = procurementId(tender.key);
-      const report = this.deps.reports.get(id);
+      const analysis = this.deps.analyses.get(id);
+      const report = analysis?.report;
       const checklist =
         report === undefined || verdict.kind === 'ineligible'
           ? undefined
@@ -184,8 +211,8 @@ export class Workspace implements BotQueries {
       const readiness =
         report === undefined || checklist === undefined
           ? notAnalyzed
-          : assessReadiness(checklist, report);
-      return { id, tender, verdict, report, checklist, readiness };
+          : assessReadiness(checklist, report, analysis?.malformedMandatory);
+      return { id, tender, verdict, report, analysis, checklist, readiness };
     });
     return {
       builtAt: now.getTime(),
