@@ -10,6 +10,7 @@ import type { Tender } from '../modules/ingestion/index.ts';
 import { ingestBatch } from '../modules/ingestion/index.ts';
 import type { ProfileInput } from '../modules/profiles/index.ts';
 import { updateProfile } from '../modules/profiles/index.ts';
+import { DocumentLibrary } from './document-library.ts';
 import type { FeedQuery } from './feed/feed.ts';
 import { KeywordCoverage } from './feed/keyword-coverage.ts';
 import { TenderIndex } from './feed/tender-index.ts';
@@ -95,6 +96,7 @@ const setup = async (
       await beforeReading();
       return `${item.title} ноутбук`;
     }),
+    library: await DocumentLibrary.open(storage.documents),
     profiles: storage.profiles,
     analyses: storage.analyses,
     logger: silentLogger,
@@ -197,6 +199,27 @@ describe('workspace', () => {
     const entry = await workspace.entry('44-FZ:1');
     assert.equal(entry?.readiness.state, 'not_analyzed');
     assert.equal(entry?.analysis, undefined);
+  });
+
+  it('marks a tender as changed when it has two editions, whichever arrives first', async () => {
+    const edition = (number: string, version: number): Tender =>
+      tender(number, {
+        key: { law: '44-FZ', registryNumber: number, version },
+        contentHash: `hash-${number}-${version}`,
+      });
+    const { workspace, store } = await setup([edition('1', 1), edition('2', 2), edition('3', 1)]);
+    const revised = async (): Promise<string[]> =>
+      (await workspace.feed()).relevant
+        .filter((entry) => entry.isRevised)
+        .map((entry) => entry.tender.key.registryNumber)
+        .sort();
+    assert.deepEqual(await revised(), []);
+    await store([edition('1', 2), edition('2', 1)]);
+    await workspace.refresh();
+    assert.deepEqual(await revised(), ['1', '2']);
+    await store([{ ...edition('3', 1), contentHash: 'corrected' }]);
+    await workspace.refresh();
+    assert.deepEqual(await revised(), ['1', '2']);
   });
 
   it('gives the bot a short digest with the full count', async () => {

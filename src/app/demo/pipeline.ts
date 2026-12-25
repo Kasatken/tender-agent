@@ -1,10 +1,16 @@
+import { createHash } from 'node:crypto';
 import type { Sleep } from '../../kernel/runtime.ts';
 import type { AnalysisRepository, QuoteOptions } from '../../modules/analysis/index.ts';
 import { verifyAnalysis } from '../../modules/analysis/index.ts';
 import type { DocumentTextStore } from '../../modules/documents/index.ts';
 import { FixtureTenderSource } from '../../modules/ingestion/adapters/fixture-tender-source.ts';
-import type { SyncPolicy, TenderStore } from '../../modules/ingestion/index.ts';
-import { procurementId, procurementLaws, syncTenders } from '../../modules/ingestion/index.ts';
+import type { SyncPolicy, Tender, TenderStore } from '../../modules/ingestion/index.ts';
+import {
+  procurementId,
+  procurementLaws,
+  syncTenders,
+  tenderKeyId,
+} from '../../modules/ingestion/index.ts';
 import type { TenderPipeline } from '../tender-updates.ts';
 import type { DemoDataset } from './dataset.ts';
 import { buildDemoDataset } from './dataset.ts';
@@ -28,9 +34,8 @@ const saveMissingAnalyses = async (
 ): Promise<void> => {
   const pages = new Map(documents.map((document) => [document.documentId, document.pages]));
   for (const tender of tenders) {
-    const id = procurementId(tender.key);
-    const content = { procurementId: id, contentHash: tender.contentHash };
-    const draft = drafts.get(id);
+    const content = { procurementId: procurementId(tender.key), contentHash: tender.contentHash };
+    const draft = drafts.get(tenderKeyId(tender.key));
     if (draft === undefined || (await analyses.find(content)) !== undefined) {
       continue;
     }
@@ -40,6 +45,14 @@ const saveMissingAnalyses = async (
       source: { kind: 'demo' },
     });
   }
+};
+
+const sourceNameFor = (today: string, tenders: readonly Tender[]): string => {
+  const fingerprint = createHash('sha256');
+  for (const { key, contentHash } of tenders) {
+    fingerprint.update(`${tenderKeyId(key)} ${contentHash}\n`);
+  }
+  return `demo ${today} ${fingerprint.digest('hex').slice(0, 12)}`;
 };
 
 export const createDemoPipeline = (deps: DemoPipelineDeps): TenderPipeline => {
@@ -54,7 +67,7 @@ export const createDemoPipeline = (deps: DemoPipelineDeps): TenderPipeline => {
     await saveMissingAnalyses(dataset, deps);
     const reports = await syncTenders(
       {
-        source: new FixtureTenderSource(`demo ${today}`, dataset.tenders),
+        source: new FixtureTenderSource(sourceNameFor(today, dataset.tenders), dataset.tenders),
         store: deps.tenders,
         policy: deps.policy,
         sleep: deps.sleep,

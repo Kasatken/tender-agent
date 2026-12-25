@@ -1,4 +1,10 @@
-export type { DocumentText, DocumentTextStore } from './application/ports.ts';
+export type {
+  AttachmentStore,
+  DocumentSummary,
+  DocumentText,
+  DocumentTextStore,
+  TextExtractor,
+} from './application/ports.ts';
 export type {
   ArchiveEntry,
   ArchiveLimits,
@@ -27,5 +33,11 @@ export {
   checkResolvedAddress,
   isPublicAddress,
 } from './domain/download-policy.ts';
+export type {
+  ExtractedText,
+  ExtractionError,
+  ExtractionLimits,
+  Pagination,
+} from './domain/extracted-text.ts';
 export type { FileKind, ProcessingPlan } from './domain/file-kind.ts';
 export { classifyZipContainer, detectByMagic, processingPlan } from './domain/file-kind.ts';

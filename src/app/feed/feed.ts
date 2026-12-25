@@ -12,6 +12,7 @@ export type WorkspaceEntry = {
   readonly tender: Tender;
   readonly searchText: string;
   readonly firstRevision: number;
+  readonly isRevised: boolean;
   readonly verdict: RelevanceVerdict;
   readonly analysis: StoredAnalysis | undefined;
   readonly checklist: Checklist | undefined;

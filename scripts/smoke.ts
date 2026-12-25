@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startApp } from './lib/app-process.ts';
@@ -34,6 +34,8 @@ const sendJson = (path: string, method: string, body: unknown) =>
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   });
+
+const samplePdf = join(projectRoot, 'src/modules/documents/adapters/fixtures/notice.pdf');
 
 const expect = (condition: boolean, message: string): void => {
   if (!condition) {
@@ -108,6 +110,35 @@ const checks: readonly Check[] = [
       const { total, verified } = tender.analysis.verification;
       expect(tender.analysis.checklist.length > 0, 'пустой чек-лист');
       return `чек-лист из ${tender.analysis.checklist.length} пунктов, цитат ${verified}/${total}`;
+    },
+  },
+  {
+    name: 'Изменения в закупке: что было и что стало',
+    run: async () => {
+      const { items } = await getJson('/api/overview?show=relevant');
+      const revised = items.filter((item: any) => item.isRevised);
+      expect(revised.length > 0, 'нет закупок с новой редакцией');
+      const tender = await getJson(`/api/tenders/${encodeURIComponent(revised[0].id)}`);
+      const [{ terms, obligations }] = tender.revisions;
+      const changes = terms.length + obligations.added.length + obligations.removed.length;
+      expect(changes > 0, 'новая редакция без изменений');
+      return `${revised.length} закупки, в первой ${changes} изменений`;
+    },
+  },
+  {
+    name: 'Документ PDF читается и удаляется',
+    run: async () => {
+      const { items } = await getJson('/api/overview?show=relevant&limit=1');
+      const documents = `/api/tenders/${encodeURIComponent(items[0].id)}/documents`;
+      const added = await getJson(documents, {
+        method: 'POST',
+        headers: { 'content-type': 'application/octet-stream', 'x-file-name': 'notice.pdf' },
+        body: await readFile(samplePdf),
+      });
+      expect(added.pages === 3, `прочитано страниц: ${added.pages}`);
+      expect(added.unreadPages.join() === '3', 'скан не отмечен');
+      await getJson(`${documents}/${added.documentId}`, { method: 'DELETE' });
+      return `страниц ${added.pages}, без текста ${added.unreadPages.length}`;
     },
   },
   {

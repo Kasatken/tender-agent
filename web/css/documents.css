@@ -1,0 +1,155 @@
+.changes {
+  display: grid;
+  gap: 1px;
+  margin: 0;
+  overflow: hidden;
+  border-radius: var(--radius-m);
+  background: var(--sheet-line);
+}
+
+.change {
+  display: grid;
+  gap: 2px;
+  padding: var(--space-3) var(--space-4);
+  background: var(--sheet-card);
+}
+
+.change dt {
+  color: var(--sheet-muted);
+  font-size: 13px;
+}
+
+.change dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px var(--space-2);
+  margin: 0;
+}
+
+.change del {
+  color: var(--sheet-muted);
+}
+
+.change ins {
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.change .icon {
+  width: 16px;
+  height: 16px;
+  color: var(--sheet-muted);
+}
+
+.change__size {
+  padding: 1px 10px;
+  border-radius: var(--radius-pill);
+  background: var(--sheet-soft);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.change__size--better {
+  background: var(--lime);
+  color: var(--ink);
+}
+
+.change__size--worse {
+  background: var(--coral);
+  color: var(--ink);
+}
+
+.plan__item--added {
+  --status: var(--amber);
+  --status-ink: var(--ink);
+}
+
+.earlier summary {
+  min-height: 44px;
+  padding: var(--space-3) 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.revision {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+
+.revision__date {
+  color: var(--sheet-muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.hint {
+  color: var(--sheet-muted);
+  font-size: 14px;
+}
+
+.documents {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.document {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 60px;
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  border-radius: 20px;
+  background: var(--sheet-card);
+}
+
+.document__icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 6px 14px 14px 14px;
+  background: var(--sheet-soft);
+}
+
+.document__icon .icon {
+  width: 18px;
+  height: 18px;
+}
+
+.document__name {
+  overflow-wrap: anywhere;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.document__meta {
+  color: var(--sheet-muted);
+  font-size: 13px;
+}
+
+.document__warning {
+  color: var(--alert-text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.upload {
+  position: relative;
+  justify-self: start;
+  cursor: pointer;
+}
+
+.upload:focus-within {
+  box-shadow: var(--focus);
+}
+
+.upload[aria-busy] {
+  opacity: 0.55;
+  cursor: progress;
+}

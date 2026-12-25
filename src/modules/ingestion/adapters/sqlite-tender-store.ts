@@ -41,6 +41,7 @@ export const ingestionSchema: SchemaMigrations = {
       PRIMARY KEY (source, law)
     ) STRICT, WITHOUT ROWID;
     `,
+    'CREATE INDEX tender_versions_history ON tender_versions (procurement_id, version)',
   ],
 };
 
@@ -187,6 +188,13 @@ export class SqliteTenderStore implements TenderStore, TenderCatalog {
       )
       .all(revision, last) as { id: string; revision: number }[];
     return rows.map((row) => ({ procurementId: row.id, revision: row.revision }));
+  }
+
+  async listVersions(id: string): Promise<readonly Tender[]> {
+    const rows = this.database
+      .prepare('SELECT tender FROM tender_versions WHERE procurement_id = ? ORDER BY version')
+      .all(id) as { tender: string }[];
+    return rows.map((row) => decodeTender(row.tender));
   }
 
   async findCurrent(id: string): Promise<Tender | undefined> {

@@ -1,9 +1,11 @@
 import type { Logger } from '../kernel/runtime.ts';
 import { OpenRouterModel } from '../modules/analysis/adapters/openrouter-model.ts';
+import { WorkerTextExtractor } from '../modules/documents/adapters/worker-text-extractor.ts';
 import type { JournalPositions, ReminderLog } from '../modules/notifications/index.ts';
 import type { ProfileInput, ProfileRepository } from '../modules/profiles/index.ts';
 import { updateProfile } from '../modules/profiles/index.ts';
 import { AnalysisJobs } from './analysis-jobs.ts';
+import { Attachments } from './attachments.ts';
 import { sleep } from './background/periodic.ts';
 import type { AppConfig, OpenRouterConfig } from './config.ts';
 import { demoProfile } from './demo/demo-profile.ts';
@@ -13,12 +15,15 @@ import { KeywordCoverage } from './feed/keyword-coverage.ts';
 import { TenderIndex } from './feed/tender-index.ts';
 import type { Storage } from './storage.ts';
 import { openStorage } from './storage.ts';
+import { TenderHistory } from './tender-history.ts';
 import { TenderUpdates } from './tender-updates.ts';
 import { Workspace } from './workspace.ts';
 
 export type Application = {
   readonly workspace: Workspace;
   readonly library: DocumentLibrary;
+  readonly attachments: Attachments;
+  readonly history: TenderHistory;
   readonly updates: TenderUpdates;
   readonly reminders: ReminderLog;
   readonly journalPositions: JournalPositions;
@@ -119,11 +124,12 @@ export const createApplication = async (
   const storage = openStorage(config.dataDir, now);
   await seedProfileIfMissing(storage.profiles, demoProfile(config.tenantId, now()));
 
-  const library = new DocumentLibrary(storage.documents);
+  const library = await DocumentLibrary.open(storage.documents);
   const workspace = new Workspace({
     tenantId: config.tenantId,
     index: new TenderIndex(storage.tenders),
-    coverage: new KeywordCoverage((tender) => library.fullText(tender)),
+    coverage: new KeywordCoverage((tender) => library.searchableText(tender)),
+    library,
     profiles: storage.profiles,
     analyses: storage.analyses,
     logger,
@@ -154,6 +160,13 @@ export const createApplication = async (
   return {
     workspace,
     library,
+    attachments: new Attachments({
+      library,
+      extractor: new WorkerTextExtractor(),
+      onChanged: () => workspace.invalidate(),
+      logger,
+    }),
+    history: new TenderHistory({ catalog: storage.tenders, library, analyses: storage.analyses }),
     updates,
     reminders: storage.reminders,
     journalPositions: storage.journalPositions,

@@ -13,7 +13,7 @@ import {
   documentSchema,
   SqliteDocumentStore,
 } from '../modules/documents/adapters/sqlite-document-store.ts';
-import type { DocumentTextStore } from '../modules/documents/index.ts';
+import type { AttachmentStore, DocumentTextStore } from '../modules/documents/index.ts';
 import {
   ingestionSchema,
   SqliteTenderStore,
@@ -35,7 +35,7 @@ import { inMemoryDatabase, openDatabase } from '../platform/sqlite.ts';
 
 export type Storage = {
   readonly tenders: TenderStore & TenderCatalog;
-  readonly documents: DocumentTextStore;
+  readonly documents: DocumentTextStore & AttachmentStore;
   readonly analyses: AnalysisRepository;
   readonly reminders: ReminderLog;
   readonly journalPositions: JournalPositions;

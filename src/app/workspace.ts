@@ -20,6 +20,7 @@ import type {
 } from '../modules/profiles/index.ts';
 import { updateProfile } from '../modules/profiles/index.ts';
 import { createPacer } from './background/pacer.ts';
+import type { DocumentLibrary } from './document-library.ts';
 import type { ReadinessSummary, RelevantEntry, WorkspaceEntry } from './feed/feed.ts';
 import { Feed } from './feed/feed.ts';
 import type { KeywordCoverage } from './feed/keyword-coverage.ts';
@@ -30,6 +31,7 @@ export type WorkspaceDeps = {
   readonly tenantId: string;
   readonly index: TenderIndex;
   readonly coverage: KeywordCoverage;
+  readonly library: DocumentLibrary;
   readonly profiles: ProfileRepository;
   readonly analyses: AnalysisRepository;
   readonly logger: Logger;
@@ -46,6 +48,7 @@ const notAnalyzed: ReadinessSummary = {
   gaps: 0,
   manual: 0,
   unconfirmed: 0,
+  unreadPages: 0,
   total: 0,
 };
 
@@ -235,7 +238,8 @@ export class Workspace implements BotQueries, NewTenderQueries {
     now: Date,
   ): Promise<WorkspaceEntry> {
     const { tender } = item;
-    const textRank = await this.deps.coverage.of(tender, profile.keywords);
+    const { coverage, library } = this.deps;
+    const textRank = await coverage.of(tender, library.contentKey(tender), profile.keywords);
     const verdict = scoreRelevance(tender, profile, hits, { textRank, vectorSimilarity: 0 });
     const analysis = await this.analysisOf(item);
     if (analysis === undefined) {
@@ -243,11 +247,13 @@ export class Workspace implements BotQueries, NewTenderQueries {
     }
     const { report, malformedMandatory } = analysis;
     const checklist = buildChecklist(report.analysis, profile, tender.applicationDeadline, now);
-    const readiness = assessReadiness(checklist, report, malformedMandatory);
+    const unreadPages = await library.unreadPages(tender);
+    const readiness = assessReadiness(checklist, report, { malformedMandatory, unreadPages });
     return { ...item, verdict, analysis, checklist, readiness };
   }
 
   private analysisOf({ id, tender }: IndexedTender): Promise<StoredAnalysis | undefined> {
-    return this.deps.analyses.find({ procurementId: id, contentHash: tender.contentHash });
+    const contentHash = this.deps.library.contentKey(tender);
+    return this.deps.analyses.find({ procurementId: id, contentHash });
   }
 }

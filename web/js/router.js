@@ -103,6 +103,7 @@ export const startRouter = (meta) => {
         await showPage('feed', context);
       }
       openTender(tenderId, {
+        maxFileBytes: meta.maxFileBytes,
         onClose: () => {
           const back = pages[state.page ?? 'feed'].hash;
           if (location.hash !== back) {

@@ -6,7 +6,7 @@ import { gzip } from 'node:zlib';
 import type { Logger } from '../../kernel/runtime.ts';
 import { errorMessage } from '../../kernel/runtime.ts';
 import { isAllowedHost } from './host-guard.ts';
-import type { ApiResponse, Router } from './router.ts';
+import type { ApiResponse, PayloadKind, RequestPayload, Router } from './router.ts';
 import type { StaticFiles } from './static-files.ts';
 
 export type HttpServerDeps = {
@@ -14,6 +14,7 @@ export type HttpServerDeps = {
   readonly files: StaticFiles;
   readonly logger: Logger;
   readonly maxBodyBytes: number;
+  readonly maxFileBytes: number;
   readonly allowedHosts: ReadonlySet<string>;
 };
 
@@ -38,6 +39,13 @@ const securityHeaders: Readonly<Record<string, string>> = {
   'permissions-policy': 'camera=(), microphone=(), geolocation=()',
 };
 
+const contentTypeOf: Readonly<Record<PayloadKind, string>> = {
+  json: 'application/json',
+  file: 'application/octet-stream',
+};
+const maxFileNameLength = 200;
+const unnamedFile = 'Документ без названия';
+
 class HttpError extends Error {
   readonly status: number;
   readonly code: string;
@@ -49,10 +57,12 @@ class HttpError extends Error {
   }
 }
 
-const readJsonBody = async (request: IncomingMessage, maxBytes: number): Promise<unknown> => {
+const tooLarge = () => new HttpError(413, 'body.too_large', 'Слишком большой запрос');
+
+const readBytes = async (request: IncomingMessage, maxBytes: number): Promise<Buffer> => {
   const declared = Number(request.headers['content-length'] ?? '0');
   if (declared > maxBytes) {
-    throw new HttpError(413, 'body.too_large', 'Слишком большой запрос');
+    throw tooLarge();
   }
   const chunks: Buffer[] = [];
   let size = 0;
@@ -60,18 +70,49 @@ const readJsonBody = async (request: IncomingMessage, maxBytes: number): Promise
     const buffer = chunk as Buffer;
     size += buffer.length;
     if (size > maxBytes) {
-      throw new HttpError(413, 'body.too_large', 'Слишком большой запрос');
+      throw tooLarge();
     }
     chunks.push(buffer);
   }
-  if (size === 0) {
+  return Buffer.concat(chunks);
+};
+
+const readJsonBody = async (request: IncomingMessage, maxBytes: number): Promise<unknown> => {
+  const bytes = await readBytes(request, maxBytes);
+  if (bytes.length === 0) {
     return undefined;
   }
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return JSON.parse(bytes.toString('utf8'));
   } catch {
     throw new HttpError(400, 'body.malformed_json', 'Тело запроса не является корректным JSON');
   }
+};
+
+const readFileName = (request: IncomingMessage): string => {
+  try {
+    const raw = decodeURIComponent(String(request.headers['x-file-name'] ?? ''));
+    const name = raw.split(/[\\/]/).at(-1) ?? '';
+    return name.replace(/\p{C}/gu, '').trim().slice(0, maxFileNameLength) || unnamedFile;
+  } catch {
+    return unnamedFile;
+  }
+};
+
+const readPayload = async (
+  deps: HttpServerDeps,
+  request: IncomingMessage,
+  accepts: PayloadKind,
+): Promise<RequestPayload> => {
+  const type = String(request.headers['content-type'] ?? '');
+  if (!type.startsWith(contentTypeOf[accepts])) {
+    throw new HttpError(415, 'body.unsupported_type', `Ожидается ${contentTypeOf[accepts]}`);
+  }
+  if (accepts === 'json') {
+    return { body: await readJsonBody(request, deps.maxBodyBytes) };
+  }
+  const bytes = await readBytes(request, deps.maxFileBytes);
+  return { file: { name: readFileName(request), bytes } };
 };
 
 const compress = promisify(gzip);
@@ -159,15 +200,10 @@ const handleApi = async (
     await sendJson(request, response, methodNotAllowed);
     return;
   }
-  let body: unknown;
-  if (method === 'PUT' || method === 'POST') {
-    const type = String(request.headers['content-type'] ?? '');
-    if (!type.startsWith('application/json')) {
-      throw new HttpError(415, 'body.unsupported_type', 'Ожидается application/json');
-    }
-    body = await readJsonBody(request, deps.maxBodyBytes);
-  }
-  const result = await match.handler({ params: match.params, query: url.searchParams, body });
+  const hasPayload = method === 'PUT' || method === 'POST';
+  const payload = hasPayload ? await readPayload(deps, request, match.accepts) : {};
+  const { params } = match;
+  const result = await match.handler({ params, query: url.searchParams, ...payload });
   await sendJson(request, response, result);
 };
 

@@ -1,11 +1,22 @@
 import { api } from '../api.js';
+import { createCitation } from '../components/citation.js';
 import { createCountdown } from '../components/countdown-tiles.js';
+import { createDocumentsSection } from '../components/documents.js';
 import { icon } from '../components/icons.js';
+import { createRevisionsSection } from '../components/revisions.js';
 import { createSheet } from '../components/sheet.js';
 import { showToast } from '../components/toast.js';
 import { canTakeToWork, createWorkButton } from '../components/work-button.js';
 import { h, mount } from '../core/dom.js';
-import { dateTime, lawLabel, money, percent, plural, unconfirmedText } from '../core/format.js';
+import {
+  dateTime,
+  lawLabel,
+  money,
+  percent,
+  plural,
+  unconfirmedText,
+  unreadAdvice,
+} from '../core/format.js';
 import { nextFrame } from '../core/motion.js';
 
 const body = document.getElementById('sheet-body');
@@ -31,6 +42,7 @@ const analysisPollMs = 2000;
 const analysisPollLimit = 150;
 
 let onClosedCallback = () => undefined;
+let maxFileBytes;
 let currentId;
 let loadNumber = 0;
 let stopCountdown = () => undefined;
@@ -59,11 +71,16 @@ const displayStatus = (item) => {
   return { status: item.status, label: item.statusLabel };
 };
 
-const manualCopy = ({ manual, unconfirmed, total }) => {
-  if (total === 0 && unconfirmed === 0) {
-    return 'В документации не нашлось требований. Проверьте её сами, прежде чем готовить заявку.';
-  }
+const manualCopy = ({ manual, unconfirmed, unreadPages, total }) => {
   const sentences = [];
+  if (unreadPages > 0) {
+    sentences.push(unreadAdvice(unreadPages));
+  }
+  if (total === 0 && unconfirmed === 0) {
+    sentences.push(
+      'В документации не нашлось требований. Проверьте её сами, прежде чем готовить заявку.',
+    );
+  }
   if (unconfirmed > 0) {
     sentences.push(
       `${unconfirmedText(unconfirmed)}.`,
@@ -85,9 +102,11 @@ const verdictCopy = (tender) => {
       text: `${tender.verdict.reasons.join('. ')}.`,
     };
   }
-  const { state, gaps, manual, unconfirmed } = tender.readiness;
-  const warning =
-    unconfirmed > 0 ? ` Ещё ${unconfirmedText(unconfirmed)}: сверьте с документацией.` : '';
+  const { state, gaps, unconfirmed, unreadPages } = tender.readiness;
+  const warnings = [
+    unconfirmed > 0 ? ` Ещё ${unconfirmedText(unconfirmed)}: сверьте с документацией.` : '',
+    unreadPages > 0 ? ` ${unreadAdvice(unreadPages)}` : '',
+  ].join('');
   const deadline = tender.deadline === null ? 'окончания подачи' : dateTime(tender.deadline);
   if (state === 'ready') {
     return {
@@ -100,7 +119,7 @@ const verdictCopy = (tender) => {
     return {
       state,
       title: `Не хватает ${gaps} ${plural(gaps, ['пункта', 'пунктов', 'пунктов'])}`,
-      text: `Закройте пробелы до ${deadline}, иначе заявку отклонят. Пробелы стоят первыми.${warning}`,
+      text: `Закройте пробелы до ${deadline}, иначе заявку отклонят. Пробелы стоят первыми.${warnings}`,
     };
   }
   if (state === 'manual') {
@@ -112,14 +131,6 @@ const verdictCopy = (tender) => {
     text: 'Чек-лист появится после анализа документации.',
   };
 };
-
-const citation = (cite) =>
-  h(
-    'figure',
-    { class: 'quote' },
-    h('blockquote', null, h('span', { class: 'quote__text' }, `«${cite.quote}»`)),
-    h('cite', null, `${cite.documentName}, стр. ${cite.page}`),
-  );
 
 const checklistItem = (item) => {
   const shown = displayStatus(item);
@@ -141,7 +152,7 @@ const checklistItem = (item) => {
   return h(
     'li',
     { class: `plan__item plan__item--${shown.status}` },
-    h('details', null, summary, citation(item.citation)),
+    h('details', null, summary, createCitation(item.citation)),
   );
 };
 
@@ -240,7 +251,7 @@ const risksSection = (analysis) => {
       { class: 'risk' },
       h('span', { class: 'risk__label' }, risk.label),
       h('strong', null, risk.statement),
-      citation(risk.citation),
+      createCitation(risk.citation),
     );
   return h(
     'section',
@@ -305,12 +316,20 @@ const isBusy = (job) => job.state === 'queued' || job.state === 'running';
 
 const costText = (usd) => (usd < 0.01 ? 'меньше цента' : `$${usd.toFixed(2)}`);
 
-const modelNote = (job) =>
-  job.source?.kind === 'model'
-    ? `Документацию разобрала модель ${job.source.model} ` +
-      `${dateTime(job.source.analyzedAt)}, стоимость ${costText(job.source.costUsd)}.`
-    : `Сейчас показан заранее подготовленный демо-разбор. Модель ${job.model} прочитает ` +
-      'документацию заново, а проверка цитат отбросит всё, что в ней не написано.';
+const modelNote = ({ source, model }) => {
+  if (source?.kind === 'model') {
+    return (
+      `Документацию разобрала модель ${source.model} ` +
+      `${dateTime(source.analyzedAt)}, стоимость ${costText(source.costUsd)}.`
+    );
+  }
+  const intro =
+    source === null
+      ? `Эту документацию ещё не разбирали. Модель ${model} прочитает её целиком`
+      : `Сейчас показан заранее подготовленный демо-разбор. Модель ${model} прочитает ` +
+        'документацию заново';
+  return `${intro}, а проверка цитат отбросит всё, что в ней не написано.`;
+};
 
 const settleAnalysis = (tender) => {
   const job = tender.analysisJob;
@@ -553,17 +572,27 @@ const staggerIn = (sections) =>
     return section;
   });
 
+const reload = async (id) => {
+  const tender = await api.tender(id);
+  if (currentId === id) {
+    stopLiveParts();
+    renderTender(tender);
+  }
+};
+
 const renderTender = (tender) => {
   const bar = sheetBar(`${lawLabel(tender.law)} · № ${tender.registryNumber}`, tender.title);
   const header = hero(tender);
   const sections = [
     header,
     verdictBlock(tender),
+    createRevisionsSection(tender),
     factsGrid(tender),
     checklistSection(tender.analysis),
     risksSection(tender.analysis),
     timelineSection(tender),
     reasonsSection(tender),
+    createDocumentsSection(tender, { maxFileBytes, onChanged: () => reload(tender.id) }),
     modelSection(tender),
     verificationSection(tender.analysis),
     disclaimer(),
@@ -588,8 +617,9 @@ const renderLoading = () => {
   );
 };
 
-export const openTender = async (id, { onClose }) => {
+export const openTender = async (id, { onClose, ...limits }) => {
   onClosedCallback = onClose;
+  maxFileBytes = limits.maxFileBytes;
   if (currentId === id && sheet.isOpen()) {
     return;
   }

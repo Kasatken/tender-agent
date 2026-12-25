@@ -8,6 +8,7 @@ import {
   plural,
   time,
   unconfirmedText,
+  unreadDocumentationText,
 } from '../core/format.js';
 import { createChecklistRing } from './checklist-ring.js';
 import { highlightMatch } from './highlight.js';
@@ -61,10 +62,13 @@ export const deadlinePill = (item) => {
 };
 
 const manualTexts = ({ attention, readiness }) => {
-  if (readiness.unconfirmed > 0) {
-    return [unconfirmedText(readiness.unconfirmed), ...attention.manual];
-  }
-  return readiness.total === 0 ? ['В документации не найдены требования'] : attention.manual;
+  const { unconfirmed, unreadPages, total } = readiness;
+  const reasons = [
+    unconfirmed > 0 ? unconfirmedText(unconfirmed) : '',
+    unreadPages > 0 ? unreadDocumentationText(unreadPages) : '',
+    total === 0 && unconfirmed === 0 ? 'В документации не найдены требования' : '',
+  ];
+  return [...reasons.filter(Boolean), ...attention.manual];
 };
 
 const notesOf = (item) => {
@@ -117,6 +121,7 @@ const facts = (item) =>
     item.verdict.kind === 'relevant'
       ? h('span', { class: 'fact' }, `Совпадение ${percent(item.verdict.score)}`)
       : null,
+    item.isRevised ? h('span', { class: 'fact' }, 'Изменена') : null,
   );
 
 export const createTenderCard = (item, index, query = '') => {
@@ -186,7 +191,7 @@ export const createTenderRow = (item, index, query = '') => {
       h(
         'p',
         { class: 'trow__meta' },
-        `${lawLabel(item.law)} · `,
+        `${lawLabel(item.law)} · ${item.isRevised ? 'Изменена · ' : ''}`,
         highlightMatch(item.customer.name, query),
       ),
     ),

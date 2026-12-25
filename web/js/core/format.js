@@ -45,6 +45,27 @@ const mandatoryItems = ['обязательный пункт', 'обязател
 export const unconfirmedText = (count) =>
   `${count} ${plural(count, mandatoryItems)} без подтверждённой цитаты`;
 
+const pageForms = ['страница', 'страницы', 'страниц'];
+
+export const pageCount = (count) => `${count} ${plural(count, pageForms)}`;
+
+const maxListedPages = 5;
+
+const unreadReason = (count) => (count === 1 ? 'пустая или скан' : 'пустые или сканы');
+
+export const unreadPagesText = (pages) => {
+  const listed = pages.slice(0, maxListedPages).join(', ');
+  const rest = pages.length > maxListedPages ? ` и ещё ${pages.length - maxListedPages}` : '';
+  const subject = pages.length === 1 ? 'Страница' : 'Страницы';
+  return `${subject} ${listed}${rest} без текста: ${unreadReason(pages.length)}`;
+};
+
+export const unreadDocumentationText = (count) =>
+  `${pageCount(count)} документации без текста (${unreadReason(count)})`;
+
+export const unreadAdvice = (count) =>
+  `${unreadDocumentationText(count)}. Посмотрите ${count === 1 ? 'её' : 'их'} сами.`;
+
 export const money = (kopecks) =>
   kopecks === null || kopecks === undefined
     ? 'не указана'
@@ -99,5 +120,8 @@ export const countdown = (hoursLeft) => {
 };
 
 export const percent = (value) => `${Math.round(value * 100)}%`;
+
+export const signedPercent = (value) =>
+  `${value < 0 ? '−' : '+'}${compactFormat.format(Math.abs(value) * 100)}%`;
 
 export const lawLabel = (law) => (law === '44-FZ' ? '44-ФЗ' : '223-ФЗ');

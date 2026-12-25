@@ -6,8 +6,10 @@ import type {
   RiskCode,
   SecurityKind,
 } from '../../modules/analysis/index.ts';
+import type { TermChange } from '../../modules/ingestion/index.ts';
 import type { EligibilityFailure, RelevanceReason } from '../../modules/matching/index.ts';
 import type { CredentialKind, ProfileError } from '../../modules/profiles/index.ts';
+import type { AttachmentFailure } from '../attachments.ts';
 
 export const regionNames: Readonly<Record<string, string>> = {
   '16': 'Татарстан',
@@ -50,6 +52,13 @@ export const securityKindLabels: Readonly<Record<SecurityKind, string>> = {
   application: 'Обеспечение заявки',
   contract: 'Обеспечение контракта',
   warranty: 'Гарантийное обеспечение',
+};
+
+export const termLabels: Readonly<Record<TermChange['kind'], string>> = {
+  deadline: 'Срок подачи',
+  nmck: 'НМЦК',
+  application_security: 'Обеспечение заявки',
+  contract_security: 'Обеспечение контракта',
 };
 
 export const riskLabels: Readonly<Record<RiskCode, string>> = {
@@ -185,5 +194,43 @@ export const analysisFailureMessage = (failure: AnalysisFailure): string => {
         `Анализ может стоить до ${usd(failure.estimateMicros)}, ` +
         `а лимит на закупку ${usd(failure.limitMicros)}`
       );
+  }
+};
+
+const unsupportedFormatMessage = (
+  failure: Extract<AttachmentFailure, { kind: 'extraction.unsupported_format' }>,
+): string => {
+  switch (failure.format) {
+    case 'ole':
+      return 'Это старый формат .doc или файл с паролем. Сохраните его как DOCX или PDF без пароля';
+    case 'xlsx':
+      return 'Таблицы XLSX пока не читаются. Сохраните файл как PDF';
+    case 'zip':
+    case 'rar':
+    case 'seven_zip':
+      return 'Это архив. Распакуйте его и добавьте файлы PDF или DOCX';
+    default:
+      return 'Поддерживаются только PDF и DOCX';
+  }
+};
+
+export const attachmentFailureMessage = (failure: AttachmentFailure): string => {
+  switch (failure.kind) {
+    case 'extraction.unsupported_format':
+      return unsupportedFormatMessage(failure);
+    case 'extraction.encrypted':
+      return 'Файл защищён паролем. Сохраните копию без пароля';
+    case 'extraction.no_text':
+      return 'В файле нет текста: похоже, это скан. Нужен файл, в котором текст можно выделить';
+    case 'extraction.damaged':
+      return 'Файл повреждён или сохранён не до конца';
+    case 'extraction.too_large':
+      return 'Файл слишком большой: можно до 20 МБ и 1000 страниц';
+    case 'extraction.timed_out':
+      return 'Файл слишком сложный: не удалось прочитать его за минуту';
+    case 'extraction.pdf_reader_missing':
+      return 'Чтение PDF не установлено. Выполните npm install и перезапустите сервер';
+    case 'attachment.too_many':
+      return `К закупке можно добавить не больше ${failure.limit} документов`;
   }
 };

@@ -289,6 +289,7 @@ describe('file kind', () => {
 
   it('tells docx from plain zip by its parts', () => {
     assert.equal(classifyZipContainer(['[Content_Types].xml', 'word/document.xml']), 'docx');
+    assert.equal(classifyZipContainer(['[Content_Types].xml', 'word/document2.xml']), 'docx');
     assert.equal(classifyZipContainer(['[Content_Types].xml', 'xl/workbook.xml']), 'xlsx');
     assert.equal(classifyZipContainer(['ТЗ.docx', 'Проект контракта.pdf']), 'zip');
   });

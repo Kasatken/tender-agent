@@ -70,4 +70,5 @@ export type CatalogChanges = {
 export interface TenderCatalog {
   changesSince(revision: number, maxEvents: number): Promise<CatalogChanges>;
   findCurrent(procurementId: string): Promise<Tender | undefined>;
+  listVersions(procurementId: string): Promise<readonly Tender[]>;
 }

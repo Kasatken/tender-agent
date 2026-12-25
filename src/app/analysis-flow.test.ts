@@ -104,13 +104,14 @@ before(async () => {
     ...app,
     now,
     publicUrl: 'http://localhost:8080',
-    meta: { demo: true, botEnabled: false, model: 'vendor/model' },
+    meta: { demo: true, botEnabled: false, model: 'vendor/model', maxFileBytes: 200_000 },
   });
   server = createHttpServer({
     router,
     files: new StaticFiles('/nonexistent'),
     logger: silentLogger,
     maxBodyBytes: 4096,
+    maxFileBytes: 200_000,
     allowedHosts: allowedHostnames({ host: '127.0.0.1', publicUrl: 'http://localhost:8080' }),
   });
   server.listen(0, '127.0.0.1');

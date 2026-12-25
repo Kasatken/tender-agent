@@ -18,12 +18,14 @@ const startsWith = (header: Uint8Array, bytes: readonly number[]): boolean =>
 export const detectByMagic = (header: Uint8Array): FileKind =>
   signatures.find((signature) => startsWith(header, signature.bytes))?.kind ?? 'unknown';
 
+export const wordMainPart = /^word\/document\d*\.xml$/;
+
 export const classifyZipContainer = (entryNames: readonly string[]): FileKind => {
   const names = new Set(entryNames);
   if (!names.has('[Content_Types].xml')) {
     return 'zip';
   }
-  if (names.has('word/document.xml')) {
+  if (entryNames.some((name) => wordMainPart.test(name))) {
     return 'docx';
   }
   return names.has('xl/workbook.xml') ? 'xlsx' : 'zip';

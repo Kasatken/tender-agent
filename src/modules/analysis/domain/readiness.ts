@@ -33,7 +33,13 @@ export type Readiness = {
   readonly gaps: number;
   readonly manual: number;
   readonly unconfirmed: number;
+  readonly unreadPages: number;
   readonly total: number;
+};
+
+export type ReadinessGaps = {
+  readonly malformedMandatory?: number;
+  readonly unreadPages?: number;
 };
 
 const credentialKindByCategory: Partial<Record<RequirementCategory, CredentialKind>> = {
@@ -134,7 +140,7 @@ export const buildChecklist = (
 export const assessReadiness = (
   checklist: Checklist,
   report: VerificationReport,
-  malformedMandatory = 0,
+  { malformedMandatory = 0, unreadPages = 0 }: ReadinessGaps = {},
 ): Readiness => {
   const total = checklist.items.length;
   const gaps = checklist.gaps.length;
@@ -142,7 +148,7 @@ export const assessReadiness = (
   const manual = checklist.items.filter((item) => item.status === 'manual_check').length;
   const rejected = report.rejected.filter((item) => item.mandatory).length;
   const unconfirmed = rejected + malformedMandatory;
-  const needsReview = manual > 0 || unconfirmed > 0 || total === 0;
+  const needsReview = manual > 0 || unconfirmed > 0 || unreadPages > 0 || total === 0;
   const state: ReadinessState = gaps > 0 ? 'gaps' : needsReview ? 'manual' : 'ready';
-  return { state, covered, gaps, manual, unconfirmed, total };
+  return { state, covered, gaps, manual, unconfirmed, unreadPages, total };
 };

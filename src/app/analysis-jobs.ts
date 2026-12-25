@@ -44,11 +44,6 @@ export type AnalysisJobsDeps = {
 
 const idle: JobState = { state: 'idle' };
 
-const contentOf = ({ id, tender }: WorkspaceEntry): AnalyzedContent => ({
-  procurementId: id,
-  contentHash: tender.contentHash,
-});
-
 export class AnalysisJobs {
   private readonly deps: AnalysisJobsDeps;
   private readonly states = new Map<string, JobState>();
@@ -73,7 +68,7 @@ export class AnalysisJobs {
       return { kind: 'already_running' };
     }
     this.states.set(entry.id, { state: 'queued' });
-    if (await this.isDone(entry)) {
+    if (await this.isDone(this.contentOf(entry), entry.id)) {
       this.states.delete(entry.id);
       return { kind: 'already_done' };
     }
@@ -88,21 +83,27 @@ export class AnalysisJobs {
     }
   }
 
-  private fingerprint(entry: WorkspaceEntry): string {
+  private contentOf({ id, tender }: WorkspaceEntry): AnalyzedContent {
+    return { procurementId: id, contentHash: this.deps.library.contentKey(tender) };
+  }
+
+  private fingerprint({ contentHash }: AnalyzedContent): string {
     return cacheKeyMaterial({
       promptVersion,
       schemaVersion: draftSchemaVersion,
       model: this.deps.model.name,
-      contentHashes: [entry.tender.contentHash],
+      contentHashes: [contentHash],
     });
   }
 
-  private async isDone(entry: WorkspaceEntry): Promise<boolean> {
+  private async isDone(content: AnalyzedContent, id: string): Promise<boolean> {
     try {
-      const known = await this.deps.repository.find(contentOf(entry));
-      return known?.source.kind === 'model' && known.source.fingerprint === this.fingerprint(entry);
+      const known = await this.deps.repository.find(content);
+      return (
+        known?.source.kind === 'model' && known.source.fingerprint === this.fingerprint(content)
+      );
     } catch (error) {
-      this.states.delete(entry.id);
+      this.states.delete(id);
       throw error;
     }
   }
@@ -135,6 +136,7 @@ export class AnalysisJobs {
     this.states.set(entry.id, { state: 'running' });
     deps.logger.info('analysis.started', { procurementId: entry.id, model: deps.model.name });
     try {
+      const content = this.contentOf(entry);
       const result = await analyzeDocuments({
         purpose: entry.id,
         model: deps.model,
@@ -148,7 +150,7 @@ export class AnalysisJobs {
         return;
       }
       const { report, usage, costMicros, model, dropped, droppedMandatory } = result.value;
-      await deps.repository.save(contentOf(entry), {
+      await deps.repository.save(content, {
         report,
         malformedMandatory: droppedMandatory,
         source: {
@@ -156,7 +158,7 @@ export class AnalysisJobs {
           model,
           costMicros,
           analyzedAt: deps.now(),
-          fingerprint: this.fingerprint(entry),
+          fingerprint: this.fingerprint(content),
         },
       });
       deps.onAnalyzed();

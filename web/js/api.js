@@ -49,6 +49,19 @@ export const api = {
       headers: { 'content-type': 'application/json' },
       body: '{}',
     }),
+  attachDocument: (id, file) =>
+    request(`/api/tenders/${encodeURIComponent(id)}/documents`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/octet-stream',
+        'x-file-name': encodeURIComponent(file.name),
+      },
+      body: file,
+    }),
+  detachDocument: (id, documentId) =>
+    request(`/api/tenders/${encodeURIComponent(id)}/documents/${encodeURIComponent(documentId)}`, {
+      method: 'DELETE',
+    }),
   calendar: () => request('/api/calendar'),
   profile: () => request('/api/profile'),
   simulateBot: (text) =>

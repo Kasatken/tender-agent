@@ -29,5 +29,7 @@ export type {
   TenderKeyError,
 } from './domain/tender.ts';
 export { parseTenderKey, procurementId, procurementLaws, tenderKeyId } from './domain/tender.ts';
+export type { MoneyTerm, TermChange } from './domain/tender-changes.ts';
+export { compareTerms } from './domain/tender-changes.ts';
 export type { PlannedWrite, StoredVersions, VersionWrite } from './domain/version-upsert.ts';
 export { planVersionWrites } from './domain/version-upsert.ts';

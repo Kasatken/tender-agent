@@ -2,9 +2,11 @@ import type { BotSettings } from '../../modules/notifications/index.ts';
 import { defaultListSizes, replyTo } from '../../modules/notifications/index.ts';
 import { createProfile } from '../../modules/profiles/index.ts';
 import type { AnalysisJobs } from '../analysis-jobs.ts';
+import type { Attachments } from '../attachments.ts';
 import type { DocumentLibrary } from '../document-library.ts';
 import type { FieldError } from '../presentation/labels.ts';
-import { profileErrorToField } from '../presentation/labels.ts';
+import { attachmentFailureMessage, profileErrorToField } from '../presentation/labels.ts';
+import type { TenderHistory } from '../tender-history.ts';
 import type { TenderUpdates } from '../tender-updates.ts';
 import type { Workspace } from '../workspace.ts';
 import { calendarDto } from './dto/calendar-dto.ts';
@@ -19,11 +21,14 @@ export type AppMeta = {
   readonly demo: boolean;
   readonly botEnabled: boolean;
   readonly model: string | null;
+  readonly maxFileBytes: number;
 };
 
 export type ApiDeps = {
   readonly workspace: Workspace;
   readonly library: DocumentLibrary;
+  readonly attachments: Attachments;
+  readonly history: TenderHistory;
   readonly analysisJobs: AnalysisJobs | undefined;
   readonly updates: TenderUpdates;
   readonly now: () => Date;
@@ -44,6 +49,8 @@ const problem = (
   fields: readonly FieldError[] = [],
 ): ApiResponse => ({ status, body: { error: { code, message, fields } } });
 
+const tenderNotFound = problem(404, 'tender.not_found', 'Закупка не найдена');
+
 const invalidProfile = (fields: readonly FieldError[]): ApiResponse =>
   problem(422, 'profile.invalid', 'Проверьте выделенные поля', fields);
 
@@ -53,7 +60,7 @@ const domainErrorsOf = (body: ReturnType<typeof parseProfileBody>['value']): Fie
 };
 
 const createHandlers = (deps: ApiDeps) => {
-  const { workspace, library, analysisJobs, updates, now } = deps;
+  const { workspace, library, attachments, history, analysisJobs, updates, now } = deps;
 
   const simulatorSettings: BotSettings = {
     ...defaultListSizes,
@@ -103,11 +110,39 @@ const createHandlers = (deps: ApiDeps) => {
       const job = analysisJobs?.status(id);
       const entry = await workspace.entry(id);
       if (entry === undefined) {
-        return problem(404, 'tender.not_found', 'Закупка не найдена');
+        return tenderNotFound;
       }
-      const names = await library.names(entry.tender);
+      const [documents, revisions] = await Promise.all([
+        library.documents(entry.tender),
+        history.revisionsOf(entry),
+      ]);
       const analysisJob = analysisJobDto(entry, analysisJobs?.modelName, job);
-      return ok({ ...tenderDetailDto(entry, names, now()), analysisJob });
+      return ok({ ...tenderDetailDto(entry, documents, revisions, now()), analysisJob });
+    },
+
+    attachDocument: async ({ params, file }: ApiRequest) => {
+      const entry = await workspace.entry(params['id'] ?? '');
+      if (entry === undefined) {
+        return tenderNotFound;
+      }
+      if (file === undefined || file.bytes.length === 0) {
+        return problem(400, 'document.empty', 'Файл пустой');
+      }
+      const added = await attachments.add(entry.tender, file.name, file.bytes);
+      return added.ok
+        ? { status: 201, body: added.value }
+        : problem(422, added.error.kind, attachmentFailureMessage(added.error));
+    },
+
+    detachDocument: async ({ params }: ApiRequest) => {
+      const entry = await workspace.entry(params['id'] ?? '');
+      if (entry === undefined) {
+        return tenderNotFound;
+      }
+      const isRemoved = await attachments.remove(entry.tender, params['documentId'] ?? '');
+      return isRemoved
+        ? ok({ removed: true })
+        : problem(404, 'document.not_found', 'Документ не найден');
     },
 
     analyze: async ({ params }: ApiRequest) => {
@@ -120,7 +155,7 @@ const createHandlers = (deps: ApiDeps) => {
       }
       const entry = await workspace.entry(params['id'] ?? '');
       if (entry === undefined) {
-        return problem(404, 'tender.not_found', 'Закупка не найдена');
+        return tenderNotFound;
       }
       if (entry.verdict.kind === 'ineligible') {
         return problem(409, 'analysis.ineligible', 'Компания не может участвовать в этой закупке');
@@ -171,6 +206,8 @@ export const createApiRouter = (deps: ApiDeps): Router => {
     .on('GET', '/api/tenders', handlers.tenders)
     .on('GET', '/api/tenders/:id', handlers.tender)
     .on('POST', '/api/tenders/:id/analysis', handlers.analyze)
+    .on('POST', '/api/tenders/:id/documents', handlers.attachDocument, 'file')
+    .on('DELETE', '/api/tenders/:id/documents/:documentId', handlers.detachDocument)
     .on('GET', '/api/calendar', handlers.calendar)
     .on('GET', '/api/profile', handlers.readProfile)
     .on('PUT', '/api/profile', handlers.saveProfile)

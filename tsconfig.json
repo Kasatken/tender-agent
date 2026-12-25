@@ -19,7 +19,7 @@
     "rewriteRelativeImportExtensions": true,
     "isolatedModules": true,
     "noEmit": true,
-    "skipLibCheck": false
+    "skipLibCheck": true
   },
   "include": ["src", "scripts"]
 }

@@ -3,6 +3,7 @@ import type { Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import type { Logger } from '../kernel/runtime.ts';
+import { defaultExtractorOptions } from '../modules/documents/adapters/worker-text-extractor.ts';
 import { runPeriodically } from './background/periodic.ts';
 import type { Application } from './bootstrap.ts';
 import { createApplication } from './bootstrap.ts';
@@ -24,6 +25,7 @@ type Running = {
 
 const webRoot = fileURLToPath(new URL('../../web/', import.meta.url));
 const maxRequestBodyBytes = 64 * 1024;
+const maxDocumentBytes = defaultExtractorOptions.limits.maxFileBytes;
 const forcedShutdownAfterMs = 10_000;
 
 const stopGracefully = async (
@@ -55,18 +57,16 @@ const main = async (): Promise<void> => {
   const shutdown = new AbortController();
   const { signal } = shutdown;
   const app = await createApplication(config, now, logger, { signal });
-  const { workspace, library, analysisJobs, updates, reminders, journalPositions } = app;
+  const { workspace, analysisJobs, updates, reminders, journalPositions } = app;
   const router = createApiRouter({
-    workspace,
-    library,
-    analysisJobs,
-    updates,
+    ...app,
     now,
     publicUrl: config.publicUrl,
     meta: {
       demo: true,
       botEnabled: config.telegram !== undefined,
       model: analysisJobs?.modelName ?? null,
+      maxFileBytes: maxDocumentBytes,
     },
   });
   const server = createHttpServer({
@@ -74,10 +74,11 @@ const main = async (): Promise<void> => {
     files: new StaticFiles(webRoot),
     logger,
     maxBodyBytes: maxRequestBodyBytes,
+    maxFileBytes: maxDocumentBytes,
     allowedHosts: allowedHostnames(config),
   });
   server.headersTimeout = 15_000;
-  server.requestTimeout = 30_000;
+  server.requestTimeout = 120_000;
   server.listen(config.port, config.host);
   await once(server, 'listening');
   logger.info('http.listening', { url: config.publicUrl });

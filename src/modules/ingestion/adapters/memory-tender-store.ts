@@ -73,6 +73,12 @@ export class MemoryTenderStore implements TenderStore, TenderCatalog {
     return { tenders, inserted, revision: revision + events.length };
   }
 
+  async listVersions(id: string): Promise<readonly Tender[]> {
+    return [...this.versions.values()]
+      .filter((tender) => procurementId(tender.key) === id)
+      .sort((left, right) => left.key.version - right.key.version);
+  }
+
   async findCurrent(id: string): Promise<Tender | undefined> {
     const currentId = this.current.get(id);
     return currentId === undefined ? undefined : this.versions.get(currentId);

@@ -1,5 +1,5 @@
 import { foldForSearch } from '../../kernel/search-text.ts';
-import type { Tender, TenderCatalog } from '../../modules/ingestion/index.ts';
+import type { InsertedVersion, Tender, TenderCatalog } from '../../modules/ingestion/index.ts';
 import { procurementId } from '../../modules/ingestion/index.ts';
 import { createPacer } from '../background/pacer.ts';
 
@@ -8,21 +8,25 @@ export type IndexedTender = {
   readonly tender: Tender;
   readonly searchText: string;
   readonly firstRevision: number;
+  readonly isRevised: boolean;
 };
+
+type Origin = { readonly firstRevision: number; readonly versions: number };
 
 const eventsPerRead = 500;
 
-const toIndexed = (id: string, tender: Tender, firstRevision: number): IndexedTender => ({
+const toIndexed = (id: string, tender: Tender, origin: Origin | undefined): IndexedTender => ({
   id,
   tender,
   searchText: foldForSearch(`${tender.title} ${tender.customer.name} ${tender.key.registryNumber}`),
-  firstRevision,
+  firstRevision: origin?.firstRevision ?? 0,
+  isRevised: (origin?.versions ?? 1) > 1,
 });
 
 export class TenderIndex {
   private readonly catalog: TenderCatalog;
   private readonly byId = new Map<string, IndexedTender>();
-  private readonly firstRevisions = new Map<string, number>();
+  private readonly origins = new Map<string, Origin>();
   private lastRevision = 0;
   private reading: Promise<void> | undefined;
 
@@ -61,17 +65,27 @@ export class TenderIndex {
       if (changes.revision === this.lastRevision) {
         return;
       }
-      for (const { procurementId: id, revision } of changes.inserted) {
-        this.firstRevisions.set(id, this.firstRevisions.get(id) ?? revision);
+      for (const inserted of changes.inserted) {
+        this.noteInserted(inserted);
       }
       for (const tender of changes.tenders) {
         const id = procurementId(tender.key);
-        this.byId.set(id, toIndexed(id, tender, this.firstRevisions.get(id) ?? 0));
+        this.byId.set(id, toIndexed(id, tender, this.origins.get(id)));
       }
       this.lastRevision = changes.revision;
       if (pacer.isDue()) {
         await pacer.pause();
       }
+    }
+  }
+
+  private noteInserted({ procurementId: id, revision }: InsertedVersion): void {
+    const known = this.origins.get(id);
+    const firstRevision = known?.firstRevision ?? revision;
+    this.origins.set(id, { firstRevision, versions: (known?.versions ?? 0) + 1 });
+    const indexed = this.byId.get(id);
+    if (indexed !== undefined) {
+      this.byId.set(id, { ...indexed, isRevised: true });
     }
   }
 }

@@ -16,9 +16,8 @@ export class KeywordCoverage {
     this.fullText = fullText;
   }
 
-  async of(tender: Tender, terms: readonly string[]): Promise<number> {
+  async of(tender: Tender, contentHash: string, terms: readonly string[]): Promise<number> {
     const id = procurementId(tender.key);
-    const { contentHash } = tender;
     const known = this.checked.get(id);
     const current = known?.contentHash === contentHash ? known : undefined;
     const unchecked = terms.filter((term) => current?.terms.has(term) !== true);

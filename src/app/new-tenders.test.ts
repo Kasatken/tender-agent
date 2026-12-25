@@ -21,6 +21,7 @@ import { runNewTendersTick, telegramMessageLimit } from '../modules/notification
 import { updateProfile } from '../modules/profiles/index.ts';
 import { createApplication } from './bootstrap.ts';
 import { parseConfig } from './config.ts';
+import { DocumentLibrary } from './document-library.ts';
 import { KeywordCoverage } from './feed/keyword-coverage.ts';
 import { TenderIndex } from './feed/tender-index.ts';
 import { silentLogger } from './logger.ts';
@@ -125,6 +126,7 @@ const launch = async (dataDir?: string) => {
       await duringRanking();
       return title;
     }),
+    library: await DocumentLibrary.open(storage.documents),
     profiles: storage.profiles,
     analyses: storage.analyses,
     logger: silentLogger,
@@ -320,6 +322,6 @@ describe('messages about new demo tenders', () => {
     const refreshed = await passOver(directory, tomorrow, 10);
     const extended = await passOver(directory, tomorrow, 40);
     assert.deepEqual([firstRun.sent, refreshed.sent, extended.sent], [0, 0, 1]);
-    assert.deepEqual([firstRun.position, refreshed.position, extended.position], [10, 20, 50]);
+    assert.deepEqual([firstRun.position, refreshed.position, extended.position], [12, 24, 54]);
   });
 });

@@ -18,5 +18,8 @@
     "check:boundaries": "node scripts/check-boundaries.ts",
     "check:style": "node scripts/check-style.ts",
     "check": "npm run check:comments && npm run check:boundaries && npm run check:style && npm test"
+  },
+  "dependencies": {
+    "unpdf": "3.1.0"
   }
 }

@@ -132,6 +132,23 @@ for (const [name, create] of Object.entries(implementations)) {
       assert.equal((await store.findCurrent('44-FZ:1'))?.contentHash, 'v2');
     });
 
+    it('lists every version of one tender from the oldest to the newest', async () => {
+      const store = create();
+      await ingest(store, 'new', [version('1', 3, 'c'), version('2', 1, 'x')]);
+      await ingest(store, 'late', [version('1', 1, 'a')]);
+      assert.deepEqual(
+        (await store.listVersions('44-FZ:1')).map(({ key, contentHash }) => [
+          key.version,
+          contentHash,
+        ]),
+        [
+          [1, 'a'],
+          [3, 'c'],
+        ],
+      );
+      assert.deepEqual(await store.listVersions('44-FZ:404'), []);
+    });
+
     it('keeps one cursor per source and law and skips a replayed batch', async () => {
       const store = create();
       const tenders = [version('1', 0, 'a')];

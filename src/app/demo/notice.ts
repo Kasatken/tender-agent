@@ -4,6 +4,7 @@ import type { AnalysisDraft, Citation, Deadline, Security } from '../../modules/
 import type { DocumentText } from '../../modules/documents/index.ts';
 import type { ProcurementLaw, Tender } from '../../modules/ingestion/index.ts';
 import { formatDocumentRubles, moscowDay, moscowParts } from './moscow-time.ts';
+import type { DemoEdition } from './tender-editions.ts';
 import type { AnalysisSpec, TenderSpec } from './tender-specs.ts';
 
 export type DemoNotice = {
@@ -189,12 +190,16 @@ const analysisDraft = (
   };
 };
 
-const tenderFrom = (spec: TenderSpec, dates: KeyDates, document: DocumentText): Tender => {
+const tenderFrom = (
+  { spec, version }: DemoEdition,
+  dates: KeyDates,
+  document: DocumentText,
+): Tender => {
   const nmck = rublesToKopecks(spec.nmckRubles);
   const percentOfNmck = (percent: number): Kopecks =>
     rublesToKopecks((spec.nmckRubles * percent) / 100);
   return {
-    key: { law: spec.law, registryNumber: spec.registryNumber, version: 1 },
+    key: { law: spec.law, registryNumber: spec.registryNumber, version },
     title: spec.title,
     customer: {
       inn: spec.customer.inn,
@@ -221,17 +226,20 @@ const tenderFrom = (spec: TenderSpec, dates: KeyDates, document: DocumentText): 
   };
 };
 
-export const buildDemoNotice = (spec: TenderSpec, now: Date): DemoNotice => {
+export const buildDemoNotice = (edition: DemoEdition, now: Date): DemoNotice => {
+  const { spec, documentId } = edition;
   const dates = keyDates(spec, now);
   const lines = noticeLines(spec, dates);
   const document: DocumentText = {
-    documentId: `${spec.registryNumber}-notice`,
+    documentId,
     name: 'Извещение о закупке',
     pages: [generalTermsPage(spec, lines), requirementsPage(spec.analysis)],
+    pagination: 'exact',
+    unreadPages: [],
   };
   const draft =
     spec.analysis === undefined
       ? undefined
-      : analysisDraft(spec.analysis, spec, dates, lines, document.documentId);
-  return { tender: tenderFrom(spec, dates, document), document, draft };
+      : analysisDraft(spec.analysis, spec, dates, lines, documentId);
+  return { tender: tenderFrom(edition, dates, document), document, draft };
 };

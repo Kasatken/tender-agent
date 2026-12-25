@@ -1,9 +1,11 @@
 import type {
   ChecklistItem,
+  ObligationChange,
   RejectedItem,
   VerificationReport,
   VerifiedCitation,
 } from '../../../modules/analysis/index.ts';
+import type { TermChange } from '../../../modules/ingestion/index.ts';
 import {
   deadlineKindLabels,
   eligibilityLabel,
@@ -13,12 +15,18 @@ import {
   requirementCategoryLabels,
   riskLabels,
   securityKindLabels,
+  termLabels,
 } from '../../presentation/labels.ts';
 import type { JobState } from '../../analysis-jobs.ts';
+import type { TenderDocument } from '../../document-library.ts';
 import type { WorkspaceEntry } from '../../feed/feed.ts';
+import type { TenderRevision } from '../../tender-history.ts';
 import { hoursUntil } from './common.ts';
 
-type DocumentNames = ReadonlyMap<string, string>;
+type Documents = ReadonlyMap<string, TenderDocument>;
+
+const indexDocuments = (documents: readonly TenderDocument[]): Documents =>
+  new Map(documents.map((document) => [document.documentId, document]));
 
 const verdictDto = (entry: WorkspaceEntry) => {
   const verdict = entry.verdict;
@@ -63,28 +71,30 @@ export const tenderSummaryDto = (entry: WorkspaceEntry, now: Date) => {
     deadline: tender.applicationDeadline?.toISOString() ?? null,
     hoursLeft: hoursUntil(tender.applicationDeadline, now),
     sourceUrl: tender.sourceUrl,
+    isRevised: entry.isRevised,
     verdict: verdictDto(entry),
     readiness: entry.readiness,
     attention: attentionDto(entry),
   };
 };
 
-const citationDto = (citation: VerifiedCitation, names: DocumentNames) => ({
+const citationDto = (citation: VerifiedCitation, documents: Documents) => ({
   documentId: citation.documentId,
-  documentName: names.get(citation.documentId) ?? citation.documentId,
+  documentName: documents.get(citation.documentId)?.name ?? citation.documentId,
   page: citation.page,
+  isPageApproximate: documents.get(citation.documentId)?.summary?.pagination === 'approximate',
   quote: citation.quote,
   start: citation.start,
   end: citation.end,
 });
 
-const checklistItemDto = (item: ChecklistItem, names: DocumentNames) => ({
+const checklistItemDto = (item: ChecklistItem, documents: Documents) => ({
   source: item.source,
   statement: item.statement,
   mandatory: item.mandatory,
   status: item.status,
   statusLabel: readinessLabels[item.status],
-  citation: citationDto(item.citation, names),
+  citation: citationDto(item.citation, documents),
 });
 
 const rejectionReason = (item: RejectedItem): string => {
@@ -100,11 +110,11 @@ const rejectionReason = (item: RejectedItem): string => {
   }
 };
 
-const analysisDto = (entry: WorkspaceEntry, report: VerificationReport, names: DocumentNames) => {
+const analysisDto = (entry: WorkspaceEntry, report: VerificationReport, documents: Documents) => {
   const { analysis, stats, rejected } = report;
   const checklist = entry.checklist?.items ?? [];
   return {
-    checklist: checklist.map((item) => checklistItemDto(item, names)),
+    checklist: checklist.map((item) => checklistItemDto(item, documents)),
     requirements: analysis.requirements.map((requirement) => ({
       category: requirement.category,
       categoryLabel: requirementCategoryLabels[requirement.category],
@@ -114,20 +124,20 @@ const analysisDto = (entry: WorkspaceEntry, report: VerificationReport, names: D
       kind: deadline.kind,
       label: deadlineKindLabels[deadline.kind],
       at: deadline.at.toISOString(),
-      citation: citationDto(deadline.citation, names),
+      citation: citationDto(deadline.citation, documents),
     })),
     securities: analysis.securities.map((security) => ({
       kind: security.kind,
       label: securityKindLabels[security.kind],
       amountKopecks: security.amountKopecks ?? null,
       percent: security.percent ?? null,
-      citation: citationDto(security.citation, names),
+      citation: citationDto(security.citation, documents),
     })),
     risks: analysis.risks.map((risk) => ({
       code: risk.code,
       label: riskLabels[risk.code],
       statement: risk.statement,
-      citation: citationDto(risk.citation, names),
+      citation: citationDto(risk.citation, documents),
     })),
     verification: {
       total: stats.total,
@@ -167,19 +177,70 @@ export const analysisJobDto = (
   source: sourceDto(entry),
 });
 
-export const tenderDetailDto = (entry: WorkspaceEntry, names: DocumentNames, now: Date) => {
+const documentDto = ({ documentId, name, url, isAttached, summary }: TenderDocument) => ({
+  documentId,
+  name,
+  url: url ?? null,
+  isAttached,
+  pages: summary?.pageCount ?? null,
+  unreadPages: summary?.unreadPages ?? [],
+});
+
+const termChangeDto = (change: TermChange) => {
+  const { kind } = change;
+  const label = termLabels[kind];
+  return kind === 'deadline'
+    ? {
+        kind,
+        label,
+        before: change.before?.toISOString() ?? null,
+        after: change.after?.toISOString() ?? null,
+      }
+    : { kind, label, before: change.before ?? null, after: change.after ?? null };
+};
+
+const obligationDtos = (changes: readonly ObligationChange[] | undefined, documents: Documents) =>
+  changes?.map(({ source, statement, citation }) => ({
+    source,
+    statement,
+    citation: citationDto(citation, documents),
+  })) ?? null;
+
+const revisionDto = (revision: TenderRevision, documents: Documents) => {
+  const { version, publishedAt, terms, obligations } = revision;
+  return {
+    version,
+    publishedAt: publishedAt.toISOString(),
+    terms: terms.map(termChangeDto),
+    obligations:
+      obligations === undefined
+        ? null
+        : {
+            added: obligationDtos(obligations.added, documents),
+            removed: obligationDtos(
+              obligations.removed,
+              indexDocuments(obligations.previousDocuments),
+            ),
+          },
+  };
+};
+
+export const tenderDetailDto = (
+  entry: WorkspaceEntry,
+  tenderDocuments: readonly TenderDocument[],
+  revisions: readonly TenderRevision[],
+  now: Date,
+) => {
   const { tender, analysis } = entry;
+  const documents = indexDocuments(tenderDocuments);
   return {
     ...tenderSummaryDto(entry, now),
     okpd2: tender.okpd2,
     deliveryRegions: tender.deliveryRegionCodes.map(regionLabel),
     applicationSecurityKopecks: tender.applicationSecurity ?? null,
     contractSecurityKopecks: tender.contractSecurity ?? null,
-    documents: tender.documents.map((document) => ({
-      documentId: document.documentId,
-      name: names.get(document.documentId) ?? document.fileName,
-      url: document.url,
-    })),
-    analysis: analysis === undefined ? null : analysisDto(entry, analysis.report, names),
+    documents: tenderDocuments.map(documentDto),
+    revisions: revisions.map((revision) => revisionDto(revision, documents)),
+    analysis: analysis === undefined ? null : analysisDto(entry, analysis.report, documents),
   };
 };

@@ -42,6 +42,12 @@ export const canonicalize = (source: string): CanonicalText => {
   return { text, origins };
 };
 
+const invisibleRun = new RegExp(`[${[...invisible].join('')}]+`, 'gu');
+const whitespaceRun = /\s+/gu;
+
+export const canonicalText = (source: string): string =>
+  source.replace(invisibleRun, '').replace(whitespaceRun, ' ').trim();
+
 const countOccurrences = (haystack: string, needle: string): number => {
   let count = 0;
   let from = haystack.indexOf(needle);

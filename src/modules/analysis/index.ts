@@ -36,16 +36,28 @@ export type {
   QuoteOptions,
   QuoteRejection,
 } from './domain/quote-verification.ts';
-export { canonicalize, locateQuote, locateQuoteIn } from './domain/quote-verification.ts';
+export {
+  canonicalize,
+  canonicalText,
+  locateQuote,
+  locateQuoteIn,
+} from './domain/quote-verification.ts';
 export type {
   Checklist,
   ChecklistItem,
   DeadlineStatus,
   Readiness,
+  ReadinessGaps,
   ReadinessState,
   ReadinessStatus,
 } from './domain/readiness.ts';
 export { assessReadiness, buildChecklist } from './domain/readiness.ts';
+export type {
+  AnalyzedVersion,
+  ObligationChange,
+  ObligationChanges,
+} from './domain/obligation-changes.ts';
+export { compareObligations } from './domain/obligation-changes.ts';
 export type {
   CitationRejection,
   PageLookup,
