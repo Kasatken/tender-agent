@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { CompanyProfile } from '../../profiles/index.ts';
 import type { AnalysisDraft, Citation } from './analysis.ts';
-import { authorizeSpend, cacheKeyMaterial, recordSpend } from './cost-budget.ts';
+import { authorizeSpend, cacheKeyMaterial } from './cost-budget.ts';
 import type { EvalCase } from './evaluation.ts';
 import { checkThresholds, evaluate, spanOverlapRatio } from './evaluation.ts';
 import { canonicalize, locateQuote } from './quote-verification.ts';
@@ -287,8 +287,7 @@ describe('cost budget and cache key', () => {
   it('refuses spending beyond the per-tender limit', () => {
     const budget = { limitMicros: 1_000_000, spentMicros: 0 };
     assert.equal(authorizeSpend(budget, 600_000).ok, true);
-    const spent = recordSpend(budget, 600_000);
-    assert.deepEqual(authorizeSpend(spent, 500_000), {
+    assert.deepEqual(authorizeSpend({ ...budget, spentMicros: 600_000 }, 500_000), {
       ok: false,
       error: { kind: 'budget.exceeded', remainingMicros: 400_000, requestedMicros: 500_000 },
     });

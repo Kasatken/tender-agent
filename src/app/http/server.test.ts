@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { connect } from 'node:net';
 import type { AddressInfo } from 'node:net';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import type { Server } from 'node:http';
+import type { Application } from '../bootstrap.ts';
 import { createApplication } from '../bootstrap.ts';
 import { parseConfig } from '../config.ts';
 import { silentLogger } from '../logger.ts';
@@ -17,26 +18,30 @@ import { createHttpServer } from './server.ts';
 
 const now = () => new Date('2026-11-14T09:00:00Z');
 
+let app: Application;
 let server: Server;
 let base = '';
 let webRoot = '';
 
 before(async () => {
   webRoot = await mkdtemp(join(tmpdir(), 'web-'));
+  await mkdir(join(webRoot, 'js', 'core'), { recursive: true });
+  await writeFile(join(webRoot, 'js', 'app.js'), `import './core/dom.js';`);
+  await writeFile(join(webRoot, 'js', 'core', 'dom.js'), 'export const h = 1;');
+  await writeFile(join(webRoot, 'js', 'theme-boot.js'), 'document.title;');
   await writeFile(
     join(webRoot, 'index.html'),
-    `<!doctype html><title>x</title>${'<p>padding</p>'.repeat(200)}`,
+    `<!doctype html><head><title>x</title><script type="module" src="/js/app.js"></script>
+    <link rel="icon" href="/favicon.svg"></head>${'<p>padding</p>'.repeat(200)}`,
   );
   const config = parseConfig({ PORT: '0' });
   assert.ok(config.ok);
-  const app = await createApplication(config.value, now, silentLogger);
+  app = await createApplication(config.value, now, silentLogger);
   const router = createApiRouter({
-    workspace: app.workspace,
-    library: app.library,
-    analysisJobs: app.analysisJobs,
+    ...app,
     now,
     publicUrl: 'http://localhost:8080',
-    meta: { demo: true, botEnabled: false, verification: app.verification, model: null },
+    meta: { demo: true, botEnabled: false, model: null },
   });
   server = createHttpServer({
     router,
@@ -53,6 +58,7 @@ before(async () => {
 after(async () => {
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
+  await app.close();
   await rm(webRoot, { recursive: true, force: true });
 });
 
@@ -99,6 +105,51 @@ describe('http api', () => {
     const relevant = await getJson('/api/overview?show=relevant&limit=2&offset=1');
     assert.equal(relevant.body.items.length, 2);
     assert.equal(relevant.body.total, relevant.body.stats.relevant);
+  });
+
+  it('sorts and filters by readiness on the server, before cutting the page', async () => {
+    const byDeadline = await getJson('/api/overview?show=relevant&sort=deadline&limit=3');
+    const everyDeadline = (await getJson('/api/overview?show=relevant')).body.items
+      .map((item: any) => item.deadline)
+      .sort();
+    assert.deepEqual(
+      byDeadline.body.items.map((item: any) => item.deadline),
+      everyDeadline.slice(0, 3),
+    );
+    const gaps = await getJson('/api/overview?state=gaps&limit=1');
+    assert.equal(gaps.body.items[0].readiness.state, 'gaps');
+    assert.equal(gaps.body.total, gaps.body.stats.gaps);
+    const unknown = await getJson('/api/overview?sort=magic&state=magic');
+    assert.equal(unknown.body.total, 10);
+  });
+
+  it('returns chosen tenders by id wherever they stand in the ranking', async () => {
+    const { items } = (await getJson('/api/overview')).body;
+    const last = items.at(-1);
+    const chosen = await getJson(`/api/tenders?ids=${last.id},44-FZ:404,${items[0].id}`);
+    assert.deepEqual(chosen.body.items, [last, items[0]]);
+    assert.deepEqual((await getJson('/api/tenders')).body.items, []);
+    const flood = Array.from({ length: 201 }, (_, index) => `44-FZ:${index}`).join(',');
+    assert.equal((await getJson(`/api/tenders?ids=${flood}`)).status, 400);
+  });
+
+  it('compresses large answers and leaves small ones alone', async () => {
+    const encoding = async (path: string, accept: string): Promise<string | null> => {
+      const response = await fetch(`${base}${path}`, { headers: { 'accept-encoding': accept } });
+      await response.json();
+      return response.headers.get('content-encoding');
+    };
+    assert.equal(await encoding('/api/overview', 'gzip'), 'gzip');
+    assert.equal(await encoding('/api/overview', 'identity'), null);
+    assert.equal(await encoding('/api/health', 'gzip'), null);
+  });
+
+  it('tells monitoring when tenders were last updated', async () => {
+    const { body } = await getJson('/api/health');
+    assert.deepEqual(body, {
+      status: 'ok',
+      tenders: { updatedAt: now().toISOString(), failure: null },
+    });
   });
 
   it('returns a tender with verified citations and the rejected phantom requirement', async () => {
@@ -226,6 +277,36 @@ describe('static files', () => {
     assert.equal(again.status, 304);
   });
 
+  it('lets browsers keep versioned files forever and preloads every module', async () => {
+    const html = await (await fetch(`${base}/`)).text();
+    const version = /src="\/v\/([\w-]{16})\/js\/app\.js"/.exec(html)?.[1];
+    assert.ok(version);
+    assert.ok(html.includes(`<link rel="modulepreload" href="/v/${version}/js/core/dom.js">`));
+    assert.ok(!html.includes('js/theme-boot.js"'));
+    assert.ok(html.includes('href="/favicon.svg"'));
+    const cacheControl = async (path: string): Promise<string | null> =>
+      (await fetch(`${base}${path}`)).headers.get('cache-control');
+    assert.match((await cacheControl(`/v/${version}/js/core/dom.js`)) ?? '', /immutable/);
+    assert.equal(await cacheControl('/v/0000000000000000/js/app.js'), 'no-cache');
+    assert.equal(await cacheControl('/js/app.js'), 'no-cache');
+    assert.equal(await cacheControl('/'), 'no-cache');
+    assert.equal((await fetch(`${base}/v/${version}/js/missing.js`)).status, 404);
+    assert.equal((await fetch(`${base}/v/${version}/%2e%2e/%2e%2e/etc/passwd.txt`)).status, 404);
+  });
+
+  it('publishes a new version once a file changes', async () => {
+    const files = new StaticFiles(webRoot);
+    const page = async (from: StaticFiles) => (await from.load('/'))?.body.toString('utf8');
+    const before = await page(files);
+    assert.equal(await page(new StaticFiles(webRoot)), before);
+    const version = /\/v\/([\w-]{16})\//.exec(before ?? '')?.[1];
+    await writeFile(join(webRoot, 'js', 'core', 'dom.js'), 'export const h = 22;');
+    const changed = await files.load(`/v/${version}/js/core/dom.js`);
+    assert.equal(changed?.body.toString('utf8'), 'export const h = 22;');
+    assert.equal(changed?.cacheControl, 'no-cache');
+    assert.notEqual(await page(new StaticFiles(webRoot)), before);
+  });
+
   it('never resolves outside the web root', () => {
     assert.equal(resolveInside('/srv/web', '/../secret'), undefined);
     assert.equal(resolveInside('/srv/web', '/%2e%2e/secret'), undefined);
@@ -234,6 +315,7 @@ describe('static files', () => {
     assert.equal(resolveInside('/srv/web', '/css/app.css'), '/srv/web/css/app.css');
     assert.equal(resolveInside('/srv/web', '/'), '/srv/web/index.html');
   });
+
   it('refuses a model analysis while no model is configured', async () => {
     const overview = await getJson('/api/overview');
     const id = overview.body.items[0].id;

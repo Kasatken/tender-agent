@@ -1,4 +1,4 @@
-import type { Logger } from '../modules/notifications/index.ts';
+import type { Logger } from '../kernel/runtime.ts';
 
 type Level = 'info' | 'warn' | 'error';
 

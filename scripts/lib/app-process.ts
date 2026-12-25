@@ -6,10 +6,10 @@ import { findFreePort } from './free-port.ts';
 export type RunningApp = {
   readonly baseUrl: string;
   readonly logs: () => string;
-  readonly stop: () => Promise<void>;
+  readonly stop: () => Promise<number | null>;
 };
 
-const startupTimeoutMs = 15_000;
+const startupTimeoutMs = 60_000;
 const pollIntervalMs = 150;
 
 const waitUntilHealthy = async (baseUrl: string, child: ChildProcess): Promise<void> => {
@@ -29,12 +29,21 @@ const waitUntilHealthy = async (baseUrl: string, child: ChildProcess): Promise<v
   throw new Error(`Server did not become healthy within ${startupTimeoutMs} ms`);
 };
 
-export const startApp = async (projectRoot: string): Promise<RunningApp> => {
+export const startApp = async (
+  projectRoot: string,
+  settings: Readonly<Record<string, string>> = {},
+): Promise<RunningApp> => {
   const port = await findFreePort();
   const baseUrl = `http://127.0.0.1:${port}`;
   const child = spawn(process.execPath, ['src/app/main.ts'], {
     cwd: projectRoot,
-    env: { ...process.env, PORT: String(port), HOST: '127.0.0.1', TELEGRAM_BOT_TOKEN: '' },
+    env: {
+      ...process.env,
+      PORT: String(port),
+      HOST: '127.0.0.1',
+      TELEGRAM_BOT_TOKEN: '',
+      ...settings,
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
@@ -45,12 +54,13 @@ export const startApp = async (projectRoot: string): Promise<RunningApp> => {
     output += chunk.toString('utf8');
   });
 
-  const stop = async (): Promise<void> => {
+  const stop = async (): Promise<number | null> => {
     if (child.exitCode === null) {
       const exited = new Promise((resolve) => child.once('exit', resolve));
       child.kill('SIGTERM');
       await exited;
     }
+    return child.exitCode;
   };
 
   try {

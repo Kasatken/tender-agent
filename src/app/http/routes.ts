@@ -1,22 +1,23 @@
 import type { BotSettings } from '../../modules/notifications/index.ts';
-import { replyTo } from '../../modules/notifications/index.ts';
+import { defaultListSizes, replyTo } from '../../modules/notifications/index.ts';
 import { createProfile } from '../../modules/profiles/index.ts';
+import type { AnalysisJobs } from '../analysis-jobs.ts';
+import type { DocumentLibrary } from '../document-library.ts';
 import type { FieldError } from '../presentation/labels.ts';
 import { profileErrorToField } from '../presentation/labels.ts';
-import type { AnalysisJobs } from '../analysis-jobs.ts';
-import type { DocumentLibrary, Workspace } from '../workspace.ts';
+import type { TenderUpdates } from '../tender-updates.ts';
+import type { Workspace } from '../workspace.ts';
 import { calendarDto } from './dto/calendar-dto.ts';
 import { isRecord } from './dto/common.ts';
 import { overviewDto, parseOverviewQuery } from './dto/overview-dto.ts';
 import { parseProfileBody, profileDto, profileOptions } from './dto/profile-dto.ts';
-import { analysisJobDto, tenderDetailDto } from './dto/tender-dto.ts';
+import { analysisJobDto, tenderDetailDto, tenderSummaryDto } from './dto/tender-dto.ts';
 import type { ApiRequest, ApiResponse } from './router.ts';
 import { Router } from './router.ts';
 
 export type AppMeta = {
   readonly demo: boolean;
   readonly botEnabled: boolean;
-  readonly verification: { readonly total: number; readonly verified: number };
   readonly model: string | null;
 };
 
@@ -24,6 +25,7 @@ export type ApiDeps = {
   readonly workspace: Workspace;
   readonly library: DocumentLibrary;
   readonly analysisJobs: AnalysisJobs | undefined;
+  readonly updates: TenderUpdates;
   readonly now: () => Date;
   readonly meta: AppMeta;
   readonly publicUrl: string;
@@ -31,6 +33,7 @@ export type ApiDeps = {
 
 const simulatorChatId = 0;
 const maxSimulatorMessageLength = 500;
+const maxRequestedTenders = 200;
 
 const ok = (body: unknown): ApiResponse => ({ status: 200, body });
 
@@ -50,24 +53,61 @@ const domainErrorsOf = (body: ReturnType<typeof parseProfileBody>['value']): Fie
 };
 
 const createHandlers = (deps: ApiDeps) => {
-  const { workspace, library, analysisJobs, now } = deps;
+  const { workspace, library, analysisJobs, updates, now } = deps;
 
   const simulatorSettings: BotSettings = {
+    ...defaultListSizes,
     allowedChatIds: new Set([simulatorChatId]),
     webUrl: deps.publicUrl,
-    deadlineListSize: 10,
   };
 
   return {
-    overview: async ({ query }: ApiRequest) =>
-      ok(overviewDto(await workspace.entries(), parseOverviewQuery(query), now())),
+    health: async () => {
+      const { lastSuccessAt, lastFailure } = updates.status();
+      return ok({
+        status: 'ok',
+        tenders: {
+          updatedAt: lastSuccessAt?.toISOString() ?? null,
+          failure:
+            lastFailure === undefined
+              ? null
+              : { at: lastFailure.at.toISOString(), kind: lastFailure.kind },
+        },
+      });
+    },
+
+    overview: async ({ query }: ApiRequest) => {
+      const feed = await workspace.feed();
+      const moment = now();
+      const page = feed.page(parseOverviewQuery(query), moment);
+      return ok(overviewDto(page, feed.stats(moment), moment));
+    },
+
+    tenders: async ({ query }: ApiRequest) => {
+      const ids = new Set((query.get('ids') ?? '').split(',').filter((id) => id !== ''));
+      if (ids.size > maxRequestedTenders) {
+        return problem(
+          400,
+          'tenders.too_many',
+          `Не больше ${maxRequestedTenders} закупок за один запрос`,
+        );
+      }
+      const feed = await workspace.feed();
+      const moment = now();
+      const entries = [...ids].map((id) => feed.find(id)).filter((entry) => entry !== undefined);
+      return ok({ items: entries.map((entry) => tenderSummaryDto(entry, moment)) });
+    },
 
     tender: async ({ params }: ApiRequest) => {
-      const entry = await workspace.entry(params['id'] ?? '');
+      const id = params['id'] ?? '';
+      const job = analysisJobs?.status(id);
+      const entry = await workspace.entry(id);
       if (entry === undefined) {
         return problem(404, 'tender.not_found', 'Закупка не найдена');
       }
-      return ok(tenderDetailDto(entry, library, analysisJobs, now()));
+      const names = await library.names(entry.tender);
+      const analysisJob = analysisJobDto(entry, analysisJobs?.modelName, job);
+      return ok({ ...tenderDetailDto(entry, names, now()), analysisJob });
     },
 
     analyze: async ({ params }: ApiRequest) => {
@@ -85,14 +125,15 @@ const createHandlers = (deps: ApiDeps) => {
       if (entry.verdict.kind === 'ineligible') {
         return problem(409, 'analysis.ineligible', 'Компания не может участвовать в этой закупке');
       }
-      const started = analysisJobs.start(entry);
+      const started = await analysisJobs.start(entry);
+      const job = analysisJobs.status(entry.id);
       return {
         status: started.kind === 'started' ? 202 : 200,
-        body: { started: started.kind, job: analysisJobDto(entry, analysisJobs) },
+        body: { started: started.kind, job: analysisJobDto(entry, analysisJobs.modelName, job) },
       };
     },
 
-    calendar: async () => ok(calendarDto(await workspace.entries(), now())),
+    calendar: async () => ok(calendarDto((await workspace.feed()).relevant, now())),
 
     readProfile: async () =>
       ok({ profile: profileDto(await workspace.profile()), options: profileOptions }),
@@ -124,9 +165,10 @@ const createHandlers = (deps: ApiDeps) => {
 export const createApiRouter = (deps: ApiDeps): Router => {
   const handlers = createHandlers(deps);
   return new Router()
-    .on('GET', '/api/health', async () => ok({ status: 'ok' }))
+    .on('GET', '/api/health', handlers.health)
     .on('GET', '/api/meta', async () => ok(deps.meta))
     .on('GET', '/api/overview', handlers.overview)
+    .on('GET', '/api/tenders', handlers.tenders)
     .on('GET', '/api/tenders/:id', handlers.tender)
     .on('POST', '/api/tenders/:id/analysis', handlers.analyze)
     .on('GET', '/api/calendar', handlers.calendar)

@@ -25,9 +25,23 @@ const request = async (path, options = {}) => {
   return payload;
 };
 
+const idsPerRequest = 100;
+
+const requestTenders = async (ids) => {
+  const portions = [];
+  for (let start = 0; start < ids.length; start += idsPerRequest) {
+    portions.push(ids.slice(start, start + idsPerRequest).join(','));
+  }
+  const answers = await Promise.all(
+    portions.map((portion) => request(`/api/tenders?${new URLSearchParams({ ids: portion })}`)),
+  );
+  return answers.flatMap(({ items }) => items);
+};
+
 export const api = {
   meta: () => request('/api/meta'),
   overview: (params) => request(`/api/overview?${new URLSearchParams(params)}`),
+  tenders: requestTenders,
   tender: (id) => request(`/api/tenders/${encodeURIComponent(id)}`),
   analyze: (id) =>
     request(`/api/tenders/${encodeURIComponent(id)}/analysis`, {

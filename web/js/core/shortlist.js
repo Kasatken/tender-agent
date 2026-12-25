@@ -26,6 +26,7 @@ export const shortlist = {
   stageOf: (id) => stageById.get(id),
   has: (id) => stageById.has(id),
   size: () => stageById.size,
+  ids: () => [...stageById.keys()],
   set: (id, stage) => {
     if (stage === undefined) {
       stageById.delete(id);

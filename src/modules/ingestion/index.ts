@@ -4,8 +4,11 @@ export type {
   IngestionSummary,
 } from './application/ingest-batch.ts';
 export { ingestBatch, maxBatchSize } from './application/ingest-batch.ts';
+export type { LawSyncReport, SyncDeps, SyncPolicy } from './application/sync-tenders.ts';
+export { syncTenders } from './application/sync-tenders.ts';
 export type {
   BatchCommit,
+  CatalogChanges,
   FetchRequest,
   SourceBatch,
   SourceCursor,

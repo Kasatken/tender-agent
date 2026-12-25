@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { describe, it } from 'node:test';
-import { checkFile, checkImport, extractImports, locate } from './boundary-rules.ts';
+import {
+  checkFile,
+  checkImport,
+  extractImports,
+  findModuleCycle,
+  locate,
+  moduleGraph,
+} from './boundary-rules.ts';
 
 const everything = (): boolean => true;
 const rulesFor = (from: string, specifier: string, typeOnly = false): string | undefined =>
@@ -33,6 +40,7 @@ describe('locations', () => {
       module: 'matching',
     });
     assert.deepEqual(locate('src/app/http/server.ts'), { layer: 'app' });
+    assert.deepEqual(locate('src/platform/sqlite.ts'), { layer: 'platform' });
     assert.deepEqual(locate('src/helpers/x.ts'), { layer: 'unplaced' });
   });
 });
@@ -91,7 +99,41 @@ describe('boundary rules', () => {
     );
   });
 
+  it('keeps the platform technical: externals and kernel in, adapters and app out', () => {
+    assert.equal(rulesFor('src/platform/sqlite.ts', 'node:sqlite'), undefined);
+    assert.equal(rulesFor('src/platform/sqlite.ts', '../kernel/result.ts'), undefined);
+    assert.match(
+      rulesFor('src/platform/sqlite.ts', '../modules/a/index.ts') ?? '',
+      /platform must/,
+    );
+    assert.equal(rulesFor('src/modules/a/adapters/x.ts', '../../../platform/sqlite.ts'), undefined);
+    assert.equal(rulesFor('src/app/bootstrap.ts', '../platform/sqlite.ts'), undefined);
+    for (const layer of ['domain', 'application']) {
+      const rule = rulesFor(`src/modules/a/${layer}/x.ts`, '../../../platform/sqlite.ts');
+      assert.match(rule ?? '', /only adapters and app/, layer);
+    }
+    assert.match(rulesFor('src/kernel/x.ts', '../platform/sqlite.ts') ?? '', /only adapters/);
+  });
+
   it('flags files placed outside the layout', () => {
     assert.equal(checkFile('src/utils/misc.ts', '', everything).length, 1);
+  });
+});
+
+describe('module cycles', () => {
+  const file = (module: string, imported: string) => ({
+    path: `src/modules/${module}/domain/x.ts`,
+    content: `import type { X } from '../../${imported}/index.ts';`,
+  });
+
+  it('finds a cycle through several modules, even when every import is type-only', () => {
+    const files = [file('a', 'b'), file('b', 'c'), file('c', 'a')];
+    assert.deepEqual(findModuleCycle(moduleGraph(files)), ['a', 'b', 'c', 'a']);
+  });
+
+  it('accepts a shared dependency and ignores imports made by tests', () => {
+    const inTest = { ...file('c', 'a'), path: 'src/modules/c/domain/x.test.ts' };
+    const files = [file('a', 'c'), file('b', 'c'), file('a', 'b'), inTest];
+    assert.equal(findModuleCycle(moduleGraph(files)), undefined);
   });
 });

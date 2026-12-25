@@ -27,8 +27,13 @@ export interface ChatGateway {
   send(chatId: number, html: string): Promise<Result<void, GatewayError>>;
 }
 
+export type DigestSelection = {
+  readonly entries: readonly DigestEntry[];
+  readonly total: number;
+};
+
 export interface BotQueries {
-  digest(): Promise<readonly DigestEntry[]>;
+  digest(maxEntries: number): Promise<DigestSelection>;
   upcomingDeadlines(): Promise<readonly ReminderTarget[]>;
 }
 
@@ -36,11 +41,3 @@ export interface ReminderLog {
   sentKeys(recipientId: string): Promise<ReadonlySet<string>>;
   markSent(recipientId: string, keys: readonly string[]): Promise<void>;
 }
-
-export type Sleep = (milliseconds: number, signal: AbortSignal) => Promise<void>;
-
-export type Logger = {
-  info(event: string, fields?: Readonly<Record<string, unknown>>): void;
-  warn(event: string, fields?: Readonly<Record<string, unknown>>): void;
-  error(event: string, fields?: Readonly<Record<string, unknown>>): void;
-};

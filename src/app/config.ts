@@ -26,6 +26,8 @@ export type AppConfig = {
   readonly openRouter: OpenRouterConfig | undefined;
   readonly reminderOffsetsHours: readonly number[];
   readonly reminderIntervalMs: number;
+  readonly ingestIntervalMs: number;
+  readonly demoTenders: number;
 };
 
 const loopbackHosts: ReadonlySet<string> = new Set(['127.0.0.1', 'localhost', '::1']);
@@ -128,6 +130,14 @@ export const parseConfig = (env: Env): Result<AppConfig, readonly string[]> => {
   if (intervalMinutes === undefined) {
     errors.push('REMINDER_INTERVAL_MINUTES must be an integer between 1 and 1440');
   }
+  const ingestMinutes = integerIn(env['INGEST_INTERVAL_MINUTES'], 30, 1, 1440);
+  if (ingestMinutes === undefined) {
+    errors.push('INGEST_INTERVAL_MINUTES must be an integer between 1 and 1440');
+  }
+  const demoTenders = integerIn(env['DEMO_TENDERS'], 10, 10, 200_000);
+  if (demoTenders === undefined) {
+    errors.push('DEMO_TENDERS must be an integer between 10 and 200000');
+  }
   const offsets = listOfIntegers(env['REMINDER_OFFSETS_HOURS'] ?? '72,24,3');
   if (offsets === undefined || offsets.length === 0 || offsets.some((value) => value <= 0)) {
     errors.push('REMINDER_OFFSETS_HOURS must be a comma-separated list of positive integers');
@@ -158,6 +168,8 @@ export const parseConfig = (env: Env): Result<AppConfig, readonly string[]> => {
     errors.length > 0 ||
     port === undefined ||
     intervalMinutes === undefined ||
+    ingestMinutes === undefined ||
+    demoTenders === undefined ||
     offsets === undefined ||
     chatIds === undefined
   ) {
@@ -173,5 +185,7 @@ export const parseConfig = (env: Env): Result<AppConfig, readonly string[]> => {
     openRouter,
     reminderOffsetsHours: [...new Set(offsets)].sort((left, right) => right - left),
     reminderIntervalMs: intervalMinutes * 60_000,
+    ingestIntervalMs: ingestMinutes * 60_000,
+    demoTenders,
   });
 };

@@ -21,12 +21,7 @@ export {
   securityKinds,
 } from './domain/analysis.ts';
 export type { BudgetExceeded, CacheKeyParts, CostBudget } from './domain/cost-budget.ts';
-export {
-  authorizeSpend,
-  cacheKeyMaterial,
-  recordSpend,
-  remainingMicros,
-} from './domain/cost-budget.ts';
+export { authorizeSpend, cacheKeyMaterial, remainingMicros } from './domain/cost-budget.ts';
 export type {
   EvalCase,
   EvalMetrics,
@@ -64,7 +59,6 @@ export type {
   AnalysisLimits,
   AnalysisOutcome,
   AnalysisRequest,
-  AnalysisRun,
 } from './application/analyze-documents.ts';
 export { analyzeDocuments } from './application/analyze-documents.ts';
 export {
@@ -75,9 +69,17 @@ export {
 export type {
   AnalysisModel,
   AnalysisModelError,
+  AnalysisRepository,
+  AnalysisSource,
+  AnalyzedContent,
   DocumentPage,
   ModelAnswer,
+  ModelCost,
+  ModelReply,
   ModelUsage,
+  SpendLedger,
+  SpendReservation,
+  StoredAnalysis,
 } from './application/ports.ts';
 export type { ParsedDraft } from './domain/draft-schema.ts';
 export {

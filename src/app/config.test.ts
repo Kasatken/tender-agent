@@ -10,6 +10,8 @@ describe('config', () => {
     assert.equal(config.value.port, 8080);
     assert.equal(config.value.telegram, undefined);
     assert.deepEqual(config.value.reminderOffsetsHours, [72, 24, 3]);
+    assert.equal(config.value.ingestIntervalMs, 30 * 60_000);
+    assert.equal(config.value.demoTenders, 10);
   });
 
   it('refuses to leave the loopback interface without an explicit opt-in', () => {
@@ -35,9 +37,12 @@ describe('config', () => {
       TELEGRAM_BOT_TOKEN: 'oops',
       TELEGRAM_ALLOWED_CHAT_IDS: 'me',
       REMINDER_OFFSETS_HOURS: '0',
+      INGEST_INTERVAL_MINUTES: '0',
+      DEMO_TENDERS: '9',
     });
-    assert.equal(config.ok ? 0 : config.error.length, 4);
+    assert.equal(config.ok ? 0 : config.error.length, 6);
   });
+
   it('leaves the model off until a key is set and checks the OpenRouter settings', () => {
     const off = parseConfig({});
     assert.ok(off.ok);

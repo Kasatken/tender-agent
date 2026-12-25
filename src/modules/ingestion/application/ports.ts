@@ -59,7 +59,12 @@ export interface TenderStore {
   commitBatch(commit: BatchCommit): Promise<void>;
 }
 
+export type CatalogChanges = {
+  readonly tenders: readonly Tender[];
+  readonly revision: number;
+};
+
 export interface TenderCatalog {
-  listCurrent(): Promise<readonly Tender[]>;
+  changesSince(revision: number, maxEvents: number): Promise<CatalogChanges>;
   findCurrent(procurementId: string): Promise<Tender | undefined>;
 }

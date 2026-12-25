@@ -5,7 +5,14 @@ import { err, ok } from '../../../kernel/result.ts';
 import type { AnalysisDraft } from '../domain/analysis.ts';
 import type { AnalysisLimits } from './analyze-documents.ts';
 import { analyzeDocuments } from './analyze-documents.ts';
-import type { AnalysisModel, AnalysisModelError, DocumentPage, ModelAnswer } from './ports.ts';
+import type {
+  AnalysisModel,
+  AnalysisModelError,
+  DocumentPage,
+  ModelAnswer,
+  ModelCost,
+  SpendLedger,
+} from './ports.ts';
 
 const pages: DocumentPage[] = [
   {
@@ -43,15 +50,20 @@ const limits: AnalysisLimits = {
 
 type FakeModel = AnalysisModel & { calls: number };
 
+type Answer = Result<ModelAnswer, AnalysisModelError>;
+
+const goodAnswer: Answer = ok({
+  draft,
+  dropped: 0,
+  droppedMandatory: 0,
+  usage: { inputTokens: 100, outputTokens: 50 },
+  model: 'vendor/model',
+});
+
 const fakeModel = (
   estimate: number,
-  answer: Result<ModelAnswer, AnalysisModelError> = ok({
-    draft,
-    dropped: 0,
-    droppedMandatory: 0,
-    usage: { inputTokens: 100, outputTokens: 50, costMicros: 1_234 },
-    model: 'vendor/model',
-  }),
+  answer: Answer = goodAnswer,
+  cost: ModelCost = { kind: 'billed', micros: 1_234 },
 ): FakeModel => {
   const model: FakeModel = {
     name: 'vendor/model',
@@ -59,57 +71,82 @@ const fakeModel = (
     estimateCostMicros: async () => ok(estimate),
     analyze: async () => {
       model.calls += 1;
-      return answer;
+      return { answer, cost };
     },
   };
   return model;
 };
 
-const run = (model: AnalysisModel, budgetLeft = 1_000_000, input = pages) =>
+type FakeLedger = SpendLedger & { readonly entries: { purpose: string; micros: number }[] };
+
+const fakeLedger = (remainingMicros = 1_000_000): FakeLedger => {
+  const entries: { purpose: string; micros: number }[] = [];
+  return {
+    entries,
+    reserve: async (purpose, micros) =>
+      micros > remainingMicros
+        ? err({ kind: 'budget.exceeded', remainingMicros, requestedMicros: micros })
+        : ok({ id: entries.push({ purpose, micros }) - 1 }),
+    settle: async ({ id }, micros) => {
+      entries[id] = { purpose: entries[id]?.purpose ?? '', micros };
+    },
+  };
+};
+
+const run = (model: AnalysisModel, ledger = fakeLedger(), input = pages) =>
   analyzeDocuments({
+    purpose: '44-FZ:1',
     model,
     pages: input,
-    budget: { limitMicros: budgetLeft, spentMicros: 0 },
+    ledger,
     limits,
     signal: new AbortController().signal,
   });
 
+const failureOf = async (outcome: ReturnType<typeof run>): Promise<string | undefined> => {
+  const result = await outcome;
+  return result.ok ? undefined : result.error.kind;
+};
+
 describe('analyze documents', () => {
   it('verifies every quote the model returns and books the real cost', async () => {
-    const outcome = await run(fakeModel(5_000));
-    assert.ok(outcome.result.ok);
-    const { report, usage } = outcome.result.value;
+    const ledger = fakeLedger();
+    const outcome = await run(fakeModel(5_000), ledger);
+    assert.ok(outcome.ok);
+    const { report, costMicros } = outcome.value;
     assert.equal(report.analysis.requirements.length, 1);
     assert.equal(report.rejected.length, 1);
     assert.equal(report.rejected[0]?.mandatory, true);
-    assert.equal(usage.costMicros, 1_234);
-    assert.equal(outcome.budget.spentMicros, 1_234);
+    assert.equal(costMicros, 1_234);
+    assert.deepEqual(ledger.entries, [{ purpose: '44-FZ:1', micros: 1_234 }]);
   });
 
   it('never calls the model when the estimate breaks a limit', async () => {
+    const ledger = fakeLedger(1_000);
     const pricey = fakeModel(200_000);
-    const tooExpensive = await run(pricey);
-    assert.equal(
-      tooExpensive.result.ok ? '' : tooExpensive.result.error.kind,
-      'analysis.too_expensive',
-    );
-
+    assert.equal(await failureOf(run(pricey, ledger)), 'analysis.too_expensive');
     const broke = fakeModel(5_000);
-    const overBudget = await run(broke, 1_000);
-    assert.equal(overBudget.result.ok ? '' : overBudget.result.error.kind, 'budget.exceeded');
-
+    assert.equal(await failureOf(run(broke, ledger)), 'budget.exceeded');
     const huge = fakeModel(5_000);
-    const tooLarge = await run(huge, 1_000_000, [{ ...pages[0]!, text: 'я'.repeat(10_001) }]);
-    assert.equal(tooLarge.result.ok ? '' : tooLarge.result.error.kind, 'analysis.too_large');
-
-    const empty = await run(fakeModel(0), 1_000_000, []);
-    assert.equal(empty.result.ok ? '' : empty.result.error.kind, 'analysis.no_documents');
+    const longPage = [{ ...pages[0]!, text: 'я'.repeat(10_001) }];
+    assert.equal(await failureOf(run(huge, ledger, longPage)), 'analysis.too_large');
+    assert.equal(await failureOf(run(fakeModel(0), ledger, [])), 'analysis.no_documents');
     assert.equal(pricey.calls + broke.calls + huge.calls, 0);
+    assert.deepEqual(ledger.entries, []);
   });
 
-  it('passes model failures through without spending the budget', async () => {
-    const outcome = await run(fakeModel(5_000, err({ kind: 'model.no_credits' })));
-    assert.equal(outcome.result.ok ? '' : outcome.result.error.kind, 'model.no_credits');
-    assert.equal(outcome.budget.spentMicros, 0);
+  it('books failed calls: the bill, nothing, or the estimate if nobody knows', async () => {
+    const truncated: Answer = err({ kind: 'model.truncated' });
+    const cases: [ModelCost, number][] = [
+      [{ kind: 'billed', micros: 4_200 }, 4_200],
+      [{ kind: 'not_billed' }, 0],
+      [{ kind: 'unknown' }, 5_000],
+    ];
+    for (const [cost, booked] of cases) {
+      const ledger = fakeLedger();
+      const model = fakeModel(5_000, truncated, cost);
+      assert.equal(await failureOf(run(model, ledger)), 'model.truncated');
+      assert.equal(ledger.entries[0]?.micros, booked, cost.kind);
+    }
   });
 });

@@ -149,6 +149,13 @@ const agendaGroup = ({ key, events, selectedKey, todayKey }) => {
   );
 };
 
+const pageSummary = (shown, total) => {
+  const summary = 'Подача заявок, разъяснения и итоги по подходящим закупкам';
+  return shown < total
+    ? `${summary}. Показаны ближайшие ${eventsLabel(shown)} из ${total}`
+    : summary;
+};
+
 const emptyAgenda = () =>
   createEmptyState({
     title: 'Сроков нет',
@@ -164,8 +171,9 @@ export const renderCalendar = async (container) => {
   mount(container, page);
 
   let events;
+  let total;
   try {
-    ({ events } = await api.calendar());
+    ({ events, total } = await api.calendar());
   } catch (error) {
     mount(
       page,
@@ -273,12 +281,7 @@ export const renderCalendar = async (container) => {
     h(
       'header',
       { class: 'page-head' },
-      h(
-        'div',
-        null,
-        h('h1', null, 'Сроки'),
-        h('p', null, 'Подача заявок, разъяснения и итоги по подходящим закупкам'),
-      ),
+      h('div', null, h('h1', null, 'Сроки'), h('p', null, pageSummary(events.length, total))),
     ),
     h(
       'div',

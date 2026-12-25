@@ -173,7 +173,7 @@ export const analysisFailureMessage = (failure: AnalysisFailure): string => {
       return 'Нет связи с OpenRouter';
     case 'budget.exceeded':
       return (
-        `Исчерпан бюджет на анализ: осталось ${usd(failure.remainingMicros)}, ` +
+        `Исчерпан бюджет на анализ за 30 дней: осталось ${usd(failure.remainingMicros)}, ` +
         `нужно до ${usd(failure.requestedMicros)}`
       );
     case 'analysis.no_documents':

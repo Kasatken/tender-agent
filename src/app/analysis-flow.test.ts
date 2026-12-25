@@ -3,6 +3,7 @@ import { once } from 'node:events';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { after, before, describe, it } from 'node:test';
+import type { Application } from './bootstrap.ts';
 import { createApplication } from './bootstrap.ts';
 import { parseConfig } from './config.ts';
 import { allowedHostnames } from './http/host-guard.ts';
@@ -87,6 +88,7 @@ const fakeOpenRouter: typeof fetch = async (input, init) => {
   });
 };
 
+let app: Application;
 let server: Server;
 let base = '';
 
@@ -97,14 +99,12 @@ before(async () => {
     OPENROUTER_MODEL: 'vendor/model',
   });
   assert.ok(config.ok);
-  const app = await createApplication(config.value, now, silentLogger, { fetch: fakeOpenRouter });
+  app = await createApplication(config.value, now, silentLogger, { fetch: fakeOpenRouter });
   const router = createApiRouter({
-    workspace: app.workspace,
-    library: app.library,
-    analysisJobs: app.analysisJobs,
+    ...app,
     now,
     publicUrl: 'http://localhost:8080',
-    meta: { demo: true, botEnabled: false, verification: app.verification, model: 'vendor/model' },
+    meta: { demo: true, botEnabled: false, model: 'vendor/model' },
   });
   server = createHttpServer({
     router,
@@ -121,6 +121,7 @@ before(async () => {
 after(async () => {
   server.closeAllConnections();
   await new Promise((resolve) => server.close(resolve));
+  await app.close();
 });
 
 const getJson = async (path: string): Promise<any> => (await fetch(`${base}${path}`)).json();

@@ -5,8 +5,8 @@ import type { Kopecks } from '../../../kernel/money.ts';
 import type { Tender } from '../../ingestion/index.ts';
 import type { CompanyProfile } from '../../profiles/index.ts';
 import { checkEligibility } from './eligibility.ts';
-import { assessRelevance, noSignals, rankTenders } from './relevance.ts';
-import { termCoverage } from './text-rank.ts';
+import { assessRelevance, compareByRelevance, noSignals } from './relevance.ts';
+import { foundTerms, termCoverage } from './text-rank.ts';
 
 const now = new Date('2026-11-07T09:00:00Z');
 
@@ -150,19 +150,34 @@ describe('ranking', () => {
         key: { law: '44-FZ', registryNumber: 'plain', version: 0 },
         title: 'Поставка мебели',
       }),
+      tender({
+        key: { law: '44-FZ', registryNumber: 'open', version: 0 },
+        applicationDeadline: undefined,
+      }),
+      tender({
+        key: { law: '44-FZ', registryNumber: 'open too', version: 0 },
+        applicationDeadline: undefined,
+      }),
     ];
-    const ranked = rankTenders(tenders, profile, () => noSignals, now);
+    const ranked = tenders
+      .map((item) => ({
+        tender: item,
+        verdict: assessRelevance(item, profile, noSignals, now),
+      }))
+      .sort(compareByRelevance);
     assert.deepEqual(
       ranked.map((item) => item.tender.key.registryNumber),
-      ['soon', 'late', 'plain', 'off'],
+      ['soon', 'late', 'open', 'open too', 'plain', 'off'],
     );
   });
 });
 
 describe('term coverage', () => {
   it('measures the share of profile terms present in a text, case and ё insensitive', () => {
-    assert.equal(termCoverage(['ноутбук', 'сервер'], 'Поставка НОУТБУКОВ и мышей'), 0.5);
-    assert.equal(termCoverage(['еж'], 'Ёжик'), 1);
-    assert.equal(termCoverage([], 'что угодно'), 0);
+    const coverage = (terms: readonly string[], text: string): number =>
+      termCoverage(terms, foundTerms(terms, text));
+    assert.equal(coverage(['ноутбук', 'сервер'], 'Поставка НОУТБУКОВ и мышей'), 0.5);
+    assert.equal(coverage(['еж'], 'Ёжик'), 1);
+    assert.equal(coverage([], 'что угодно'), 0);
   });
 });

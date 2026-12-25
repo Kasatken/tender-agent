@@ -14,9 +14,11 @@ import {
   riskLabels,
   securityKindLabels,
 } from '../../presentation/labels.ts';
-import type { AnalysisJobs } from '../../analysis-jobs.ts';
-import type { DocumentLibrary, WorkspaceEntry } from '../../workspace.ts';
+import type { JobState } from '../../analysis-jobs.ts';
+import type { WorkspaceEntry } from '../../feed/feed.ts';
 import { hoursUntil } from './common.ts';
+
+type DocumentNames = ReadonlyMap<string, string>;
 
 const verdictDto = (entry: WorkspaceEntry) => {
   const verdict = entry.verdict;
@@ -67,22 +69,22 @@ export const tenderSummaryDto = (entry: WorkspaceEntry, now: Date) => {
   };
 };
 
-const citationDto = (citation: VerifiedCitation, library: DocumentLibrary) => ({
+const citationDto = (citation: VerifiedCitation, names: DocumentNames) => ({
   documentId: citation.documentId,
-  documentName: library.documentName(citation.documentId) ?? citation.documentId,
+  documentName: names.get(citation.documentId) ?? citation.documentId,
   page: citation.page,
   quote: citation.quote,
   start: citation.start,
   end: citation.end,
 });
 
-const checklistItemDto = (item: ChecklistItem, library: DocumentLibrary) => ({
+const checklistItemDto = (item: ChecklistItem, names: DocumentNames) => ({
   source: item.source,
   statement: item.statement,
   mandatory: item.mandatory,
   status: item.status,
   statusLabel: readinessLabels[item.status],
-  citation: citationDto(item.citation, library),
+  citation: citationDto(item.citation, names),
 });
 
 const rejectionReason = (item: RejectedItem): string => {
@@ -98,15 +100,11 @@ const rejectionReason = (item: RejectedItem): string => {
   }
 };
 
-const analysisDto = (
-  entry: WorkspaceEntry,
-  report: VerificationReport,
-  library: DocumentLibrary,
-) => {
+const analysisDto = (entry: WorkspaceEntry, report: VerificationReport, names: DocumentNames) => {
   const { analysis, stats, rejected } = report;
   const checklist = entry.checklist?.items ?? [];
   return {
-    checklist: checklist.map((item) => checklistItemDto(item, library)),
+    checklist: checklist.map((item) => checklistItemDto(item, names)),
     requirements: analysis.requirements.map((requirement) => ({
       category: requirement.category,
       categoryLabel: requirementCategoryLabels[requirement.category],
@@ -116,20 +114,20 @@ const analysisDto = (
       kind: deadline.kind,
       label: deadlineKindLabels[deadline.kind],
       at: deadline.at.toISOString(),
-      citation: citationDto(deadline.citation, library),
+      citation: citationDto(deadline.citation, names),
     })),
     securities: analysis.securities.map((security) => ({
       kind: security.kind,
       label: securityKindLabels[security.kind],
       amountKopecks: security.amountKopecks ?? null,
       percent: security.percent ?? null,
-      citation: citationDto(security.citation, library),
+      citation: citationDto(security.citation, names),
     })),
     risks: analysis.risks.map((risk) => ({
       code: risk.code,
       label: riskLabels[risk.code],
       statement: risk.statement,
-      citation: citationDto(risk.citation, library),
+      citation: citationDto(risk.citation, names),
     })),
     verification: {
       total: stats.total,
@@ -157,33 +155,20 @@ const sourceDto = (entry: WorkspaceEntry) => {
       };
 };
 
-export const analysisJobDto = (entry: WorkspaceEntry, jobs: AnalysisJobs | undefined) => {
-  if (jobs === undefined) {
-    return {
-      available: false,
-      state: 'idle',
-      message: null,
-      model: null,
-      source: sourceDto(entry),
-    };
-  }
-  const job = jobs.status(entry.id);
-  return {
-    available: entry.verdict.kind === 'relevant',
-    state: job.state,
-    message: job.state === 'failed' ? job.message : null,
-    model: jobs.modelName,
-    source: sourceDto(entry),
-  };
-};
-
-export const tenderDetailDto = (
+export const analysisJobDto = (
   entry: WorkspaceEntry,
-  library: DocumentLibrary,
-  jobs: AnalysisJobs | undefined,
-  now: Date,
-) => {
-  const { tender, report } = entry;
+  model: string | undefined,
+  job: JobState = { state: 'idle' },
+) => ({
+  available: model !== undefined && entry.verdict.kind === 'relevant',
+  state: job.state,
+  message: job.state === 'failed' ? job.message : null,
+  model: model ?? null,
+  source: sourceDto(entry),
+});
+
+export const tenderDetailDto = (entry: WorkspaceEntry, names: DocumentNames, now: Date) => {
+  const { tender, analysis } = entry;
   return {
     ...tenderSummaryDto(entry, now),
     okpd2: tender.okpd2,
@@ -192,10 +177,9 @@ export const tenderDetailDto = (
     contractSecurityKopecks: tender.contractSecurity ?? null,
     documents: tender.documents.map((document) => ({
       documentId: document.documentId,
-      name: library.documentName(document.documentId) ?? document.fileName,
+      name: names.get(document.documentId) ?? document.fileName,
       url: document.url,
     })),
-    analysis: report === undefined ? null : analysisDto(entry, report, library),
-    analysisJob: analysisJobDto(entry, jobs),
+    analysis: analysis === undefined ? null : analysisDto(entry, analysis.report, names),
   };
 };

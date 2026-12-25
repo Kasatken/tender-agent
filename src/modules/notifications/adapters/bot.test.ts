@@ -2,32 +2,27 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { Result } from '../../../kernel/result.ts';
 import { err, ok } from '../../../kernel/result.ts';
+import type { Logger } from '../../../kernel/runtime.ts';
 import type { BotSettings } from '../application/bot.ts';
 import { parseCommand, replyTo, runPolling } from '../application/bot.ts';
-import type {
-  BotQueries,
-  ChatGateway,
-  GatewayError,
-  Logger,
-  ReceivedBatch,
-} from '../application/ports.ts';
+import type { BotQueries, ChatGateway, GatewayError, ReceivedBatch } from '../application/ports.ts';
 import { runReminderTick } from '../application/reminder-job.ts';
 import { MemoryReminderLog } from './memory-reminder-log.ts';
 import { TelegramGateway } from './telegram-gateway.ts';
 
 const now = new Date('2026-11-14T09:00:00Z');
 
+const digestEntry = {
+  title: 'Поставка ноутбуков',
+  nmck: undefined,
+  deadline: undefined,
+  score: 0.8,
+  reasons: ['ОКПД2 26.20'],
+  url: 'https://example.test/1',
+};
+
 const queries: BotQueries = {
-  digest: async () => [
-    {
-      title: 'Поставка ноутбуков',
-      nmck: undefined,
-      deadline: undefined,
-      score: 0.8,
-      reasons: ['ОКПД2 26.20'],
-      url: 'https://example.test/1',
-    },
-  ],
+  digest: async () => ({ entries: [digestEntry], total: 1 }),
   upcomingDeadlines: async () => [
     {
       procurementId: '44-FZ:1',
@@ -42,6 +37,7 @@ const settings: BotSettings = {
   allowedChatIds: new Set([42]),
   webUrl: 'http://localhost:8080',
   deadlineListSize: 5,
+  digestSize: 3,
 };
 
 const silent: Logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
@@ -54,6 +50,7 @@ class ScriptedGateway implements ChatGateway {
   private readonly script: Result<ReceivedBatch, GatewayError>[];
   private readonly onEmpty: () => void;
   failSends = false;
+  failAfter = Number.POSITIVE_INFINITY;
 
   constructor(
     script: Result<ReceivedBatch, GatewayError>[],
@@ -74,7 +71,7 @@ class ScriptedGateway implements ChatGateway {
   }
 
   async send(chatId: number, html: string): Promise<Result<void, GatewayError>> {
-    if (this.failSends) {
+    if (this.failSends || this.sent.length >= this.failAfter) {
       return err({ kind: 'gateway.network', detail: 'down' });
     }
     this.sent.push({ chatId, html });
@@ -98,6 +95,21 @@ describe('bot commands', () => {
     assert.match(deadlines ?? '', /&lt;ноутбуков&gt;/);
     assert.doesNotMatch(deadlines ?? '', /Прошедшая/);
     assert.match(deadlines ?? '', /осталось 21 ч/);
+  });
+
+  it('answers a broad profile with one short digest instead of a flood', async () => {
+    const broad: BotQueries = {
+      ...queries,
+      digest: async (maxEntries) => ({
+        entries: Array.from({ length: maxEntries }, () => digestEntry),
+        total: 1082,
+      }),
+    };
+    const replies = await replyTo(message('/digest'), broad, settings, now);
+    assert.equal(replies.length, 1);
+    assert.match(replies[0] ?? '', /Подходящие закупки: 1082/);
+    assert.equal(replies[0]?.match(/Карточка закупки/g)?.length, 3);
+    assert.match(replies[0] ?? '', /3 из 1082/);
   });
 
   it('tells a stranger only its chat id and ignores everything else', async () => {
@@ -164,6 +176,36 @@ describe('reminder job', () => {
     assert.deepEqual(await runReminderTick(deps, now), { sent: 1, failed: 0 });
     assert.deepEqual(await runReminderTick(deps, now), { sent: 0, failed: 0 });
     assert.match(gateway.sent[0]?.html ?? '', /меньше 24 ч/);
+  });
+
+  it('groups many deadlines into a few messages and never repeats a delivered one', async () => {
+    const targets = Array.from({ length: 60 }, (_, index) => ({
+      procurementId: `44-FZ:${index}`,
+      title: `Закупка ${index} ${'и'.repeat(100)}`,
+      deadline: new Date(now.getTime() + (index < 50 ? 20 : 2) * 3_600_000),
+    }));
+    const gateway = new ScriptedGateway([]);
+    const deps = {
+      gateway,
+      queries: { ...queries, upcomingDeadlines: async () => targets },
+      log: new MemoryReminderLog(),
+      logger: silent,
+      chatIds: [42],
+      offsetsHours: [72, 24, 3],
+    };
+    gateway.failAfter = 2;
+    const interrupted = await runReminderTick(deps, now);
+    assert.ok(interrupted.sent > 0 && interrupted.failed > 0);
+    gateway.failAfter = Number.POSITIVE_INFINITY;
+    const resumed = await runReminderTick(deps, now);
+    assert.equal(interrupted.sent + resumed.sent, 60);
+    assert.ok(gateway.sent.length <= 5);
+    assert.ok(gateway.sent.every(({ html }) => html.length <= 4096));
+    assert.match(gateway.sent[0]?.html ?? '', /меньше 3 ч/);
+    const everything = gateway.sent.map(({ html }) => html).join('\n');
+    for (const { title } of targets) {
+      assert.equal(everything.split(title).length, 2, title);
+    }
   });
 });
 

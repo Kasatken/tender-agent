@@ -1,11 +1,17 @@
 import type { Result } from '../../../kernel/result.ts';
 import { err, ok } from '../../../kernel/result.ts';
-import type { BudgetExceeded, CostBudget } from '../domain/cost-budget.ts';
-import { authorizeSpend, recordSpend } from '../domain/cost-budget.ts';
+import type { BudgetExceeded } from '../domain/cost-budget.ts';
 import type { QuoteOptions } from '../domain/quote-verification.ts';
 import type { PageLookup, VerificationReport } from '../domain/verify-analysis.ts';
 import { verifyAnalysis } from '../domain/verify-analysis.ts';
-import type { AnalysisModel, AnalysisModelError, DocumentPage, ModelUsage } from './ports.ts';
+import type {
+  AnalysisModel,
+  AnalysisModelError,
+  DocumentPage,
+  ModelCost,
+  ModelUsage,
+  SpendLedger,
+} from './ports.ts';
 
 export type AnalysisLimits = {
   readonly maxCostPerTenderMicros: number;
@@ -27,20 +33,17 @@ export type AnalysisFailure =
 export type AnalysisOutcome = {
   readonly report: VerificationReport;
   readonly usage: ModelUsage;
+  readonly costMicros: number;
   readonly model: string;
   readonly dropped: number;
   readonly droppedMandatory: number;
 };
 
-export type AnalysisRun = {
-  readonly result: Result<AnalysisOutcome, AnalysisFailure>;
-  readonly budget: CostBudget;
-};
-
 export type AnalysisRequest = {
+  readonly purpose: string;
   readonly model: AnalysisModel;
   readonly pages: readonly DocumentPage[];
-  readonly budget: CostBudget;
+  readonly ledger: SpendLedger;
   readonly limits: AnalysisLimits;
   readonly signal: AbortSignal;
 };
@@ -50,45 +53,50 @@ const pageLookup = (pages: readonly DocumentPage[]): PageLookup => {
   return (documentId, page) => byKey.get(`${documentId}\u0000${page}`);
 };
 
-export const analyzeDocuments = async (request: AnalysisRequest): Promise<AnalysisRun> => {
-  const { model, pages, budget, limits, signal } = request;
-  const refuse = (failure: AnalysisFailure): AnalysisRun => ({ result: err(failure), budget });
+const chargedMicros = (cost: ModelCost, estimateMicros: number): number => {
+  switch (cost.kind) {
+    case 'not_billed':
+      return 0;
+    case 'billed':
+      return cost.micros;
+    case 'unknown':
+      return estimateMicros;
+  }
+};
+
+export const analyzeDocuments = async (
+  request: AnalysisRequest,
+): Promise<Result<AnalysisOutcome, AnalysisFailure>> => {
+  const { purpose, model, pages, ledger, limits, signal } = request;
   if (pages.length === 0) {
-    return refuse({ kind: 'analysis.no_documents' });
+    return err({ kind: 'analysis.no_documents' });
   }
   const chars = pages.reduce((sum, page) => sum + page.text.length, 0);
   if (chars > limits.maxInputChars) {
-    return refuse({ kind: 'analysis.too_large', chars, limit: limits.maxInputChars });
+    return err({ kind: 'analysis.too_large', chars, limit: limits.maxInputChars });
   }
   const estimate = await model.estimateCostMicros(pages);
   if (!estimate.ok) {
-    return refuse(estimate.error);
+    return estimate;
   }
   if (estimate.value > limits.maxCostPerTenderMicros) {
-    return refuse({
+    return err({
       kind: 'analysis.too_expensive',
       estimateMicros: estimate.value,
       limitMicros: limits.maxCostPerTenderMicros,
     });
   }
-  const authorized = authorizeSpend(budget, estimate.value);
-  if (!authorized.ok) {
-    return refuse(authorized.error);
+  const reservation = await ledger.reserve(purpose, estimate.value);
+  if (!reservation.ok) {
+    return reservation;
   }
-  const answer = await model.analyze(pages, signal);
+  const { answer, cost } = await model.analyze(pages, signal);
+  const costMicros = chargedMicros(cost, estimate.value);
+  await ledger.settle(reservation.value, costMicros);
   if (!answer.ok) {
-    return refuse(answer.error);
+    return answer;
   }
-  const spent = recordSpend(budget, answer.value.usage.costMicros);
-  const report = verifyAnalysis(answer.value.draft, pageLookup(pages), limits.quote);
-  return {
-    budget: spent,
-    result: ok({
-      report,
-      usage: answer.value.usage,
-      model: answer.value.model,
-      dropped: answer.value.dropped,
-      droppedMandatory: answer.value.droppedMandatory,
-    }),
-  };
+  const { draft, usage, dropped, droppedMandatory } = answer.value;
+  const report = verifyAnalysis(draft, pageLookup(pages), limits.quote);
+  return ok({ report, usage, costMicros, model: answer.value.model, dropped, droppedMandatory });
 };

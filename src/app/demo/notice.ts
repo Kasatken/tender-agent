@@ -1,19 +1,14 @@
 import type { Okpd2Code, RegionCode } from '../../kernel/classifiers.ts';
 import type { Kopecks } from '../../kernel/money.ts';
 import type { AnalysisDraft, Citation, Deadline, Security } from '../../modules/analysis/index.ts';
+import type { DocumentText } from '../../modules/documents/index.ts';
 import type { ProcurementLaw, Tender } from '../../modules/ingestion/index.ts';
 import { formatDocumentRubles, moscowDay, moscowParts } from './moscow-time.ts';
 import type { AnalysisSpec, TenderSpec } from './tender-specs.ts';
 
-export type DemoDocument = {
-  readonly documentId: string;
-  readonly name: string;
-  readonly pages: readonly string[];
-};
-
 export type DemoNotice = {
   readonly tender: Tender;
-  readonly document: DemoDocument;
+  readonly document: DocumentText;
   readonly draft: AnalysisDraft | undefined;
 };
 
@@ -194,7 +189,7 @@ const analysisDraft = (
   };
 };
 
-const tenderFrom = (spec: TenderSpec, dates: KeyDates, document: DemoDocument): Tender => {
+const tenderFrom = (spec: TenderSpec, dates: KeyDates, document: DocumentText): Tender => {
   const nmck = rublesToKopecks(spec.nmckRubles);
   const percentOfNmck = (percent: number): Kopecks =>
     rublesToKopecks((spec.nmckRubles * percent) / 100);
@@ -229,7 +224,7 @@ const tenderFrom = (spec: TenderSpec, dates: KeyDates, document: DemoDocument): 
 export const buildDemoNotice = (spec: TenderSpec, now: Date): DemoNotice => {
   const dates = keyDates(spec, now);
   const lines = noticeLines(spec, dates);
-  const document: DemoDocument = {
+  const document: DocumentText = {
     documentId: `${spec.registryNumber}-notice`,
     name: 'Извещение о закупке',
     pages: [generalTermsPage(spec, lines), requirementsPage(spec.analysis)],

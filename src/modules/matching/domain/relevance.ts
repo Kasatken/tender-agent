@@ -55,16 +55,12 @@ const signalReasons = (signals: SearchSignals): readonly RelevanceReason[] => {
   ];
 };
 
-export const assessRelevance = (
+export const scoreRelevance = (
   tender: Tender,
   profile: CompanyProfile,
+  hits: readonly ClassifierHit[],
   signals: SearchSignals,
-  now: Date,
 ): RelevanceVerdict => {
-  const { failures, hits } = assessEligibility(tender, profile, now);
-  if (failures.length > 0) {
-    return { kind: 'ineligible', failures };
-  }
   const keywords = keywordHits(tender, profile);
   const keywordShare =
     profile.keywords.length === 0 ? 0 : keywords.length / profile.keywords.length;
@@ -81,25 +77,24 @@ export const assessRelevance = (
   return { kind: 'relevant', score: roundScore(score), reasons };
 };
 
+export const assessRelevance = (
+  tender: Tender,
+  profile: CompanyProfile,
+  signals: SearchSignals,
+  now: Date,
+): RelevanceVerdict => {
+  const { failures, hits } = assessEligibility(tender, profile, now);
+  return failures.length > 0
+    ? { kind: 'ineligible', failures }
+    : scoreRelevance(tender, profile, hits, signals);
+};
+
 const verdictScore = (verdict: RelevanceVerdict): number =>
   verdict.kind === 'relevant' ? verdict.score : -1;
 
 const deadlineOrder = (tender: Tender): number =>
-  tender.applicationDeadline?.getTime() ?? Number.POSITIVE_INFINITY;
+  tender.applicationDeadline?.getTime() ?? Number.MAX_SAFE_INTEGER;
 
-export const rankTenders = (
-  tenders: readonly Tender[],
-  profile: CompanyProfile,
-  signalsFor: (tender: Tender) => SearchSignals,
-  now: Date,
-): readonly RankedTender[] =>
-  tenders
-    .map((tender) => ({
-      tender,
-      verdict: assessRelevance(tender, profile, signalsFor(tender), now),
-    }))
-    .sort(
-      (left, right) =>
-        verdictScore(right.verdict) - verdictScore(left.verdict) ||
-        deadlineOrder(left.tender) - deadlineOrder(right.tender),
-    );
+export const compareByRelevance = (left: RankedTender, right: RankedTender): number =>
+  verdictScore(right.verdict) - verdictScore(left.verdict) ||
+  deadlineOrder(left.tender) - deadlineOrder(right.tender);

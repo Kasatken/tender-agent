@@ -207,6 +207,15 @@
   grid-column: 1 / -1;
 }
 
+.more {
+  display: flex;
+  justify-content: center;
+}
+
+.more:empty {
+  display: none;
+}
+
 .tone--ready {
   --card: var(--lime);
   --card-ink: var(--ink);

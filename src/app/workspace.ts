@@ -1,16 +1,15 @@
 import type { Result } from '../kernel/result.ts';
-import type {
-  Checklist,
-  DocumentPage,
-  Readiness,
-  VerificationReport,
-} from '../modules/analysis/index.ts';
+import type { Logger } from '../kernel/runtime.ts';
+import { errorMessage } from '../kernel/runtime.ts';
+import type { AnalysisRepository, StoredAnalysis } from '../modules/analysis/index.ts';
 import { assessReadiness, buildChecklist } from '../modules/analysis/index.ts';
-import type { Tender, TenderCatalog } from '../modules/ingestion/index.ts';
-import { procurementId } from '../modules/ingestion/index.ts';
-import type { RelevanceVerdict } from '../modules/matching/index.ts';
-import { rankTenders, termCoverage } from '../modules/matching/index.ts';
-import type { BotQueries, DigestEntry, ReminderTarget } from '../modules/notifications/index.ts';
+import type { ClassifierHit } from '../modules/matching/index.ts';
+import { assessEligibility, scoreRelevance } from '../modules/matching/index.ts';
+import type {
+  BotQueries,
+  DigestSelection,
+  ReminderTarget,
+} from '../modules/notifications/index.ts';
 import type {
   CompanyProfile,
   ProfileError,
@@ -18,64 +17,26 @@ import type {
   ProfileRepository,
 } from '../modules/profiles/index.ts';
 import { updateProfile } from '../modules/profiles/index.ts';
+import { createPacer } from './background/pacer.ts';
+import type { ReadinessSummary, WorkspaceEntry } from './feed/feed.ts';
+import { Feed } from './feed/feed.ts';
+import type { KeywordCoverage } from './feed/keyword-coverage.ts';
+import type { IndexedTender, TenderIndex } from './feed/tender-index.ts';
 import { relevanceLabel } from './presentation/labels.ts';
-
-export type ReadinessState = Readiness['state'] | 'not_analyzed';
-
-export type ReadinessSummary = Omit<Readiness, 'state'> & { readonly state: ReadinessState };
-
-export type WorkspaceEntry = {
-  readonly id: string;
-  readonly tender: Tender;
-  readonly verdict: RelevanceVerdict;
-  readonly report: VerificationReport | undefined;
-  readonly analysis: StoredAnalysis | undefined;
-  readonly checklist: Checklist | undefined;
-  readonly readiness: ReadinessSummary;
-};
-
-export type AnalysisSource =
-  | { readonly kind: 'demo' }
-  | {
-      readonly kind: 'model';
-      readonly model: string;
-      readonly costMicros: number;
-      readonly analyzedAt: Date;
-    };
-
-export type StoredAnalysis = {
-  readonly report: VerificationReport;
-  readonly malformedMandatory: number;
-  readonly source: AnalysisSource;
-};
-
-export type AnalysisLookup = {
-  readonly get: (procurementId: string) => StoredAnalysis | undefined;
-};
-
-export type DocumentLibrary = {
-  readonly pages: (tender: Tender) => readonly DocumentPage[];
-  readonly documentName: (documentId: string) => string | undefined;
-  readonly pageText: (documentId: string, page: number) => string | undefined;
-  readonly fullText: (tender: Tender) => string;
-};
 
 export type WorkspaceDeps = {
   readonly tenantId: string;
-  readonly catalog: TenderCatalog;
+  readonly index: TenderIndex;
+  readonly coverage: KeywordCoverage;
   readonly profiles: ProfileRepository;
-  readonly analyses: AnalysisLookup;
-  readonly library: DocumentLibrary;
+  readonly analyses: AnalysisRepository;
+  readonly logger: Logger;
   readonly now: () => Date;
-  readonly cacheTtlMs: number;
 };
 
-type Snapshot = {
-  readonly builtAt: number;
-  readonly profile: CompanyProfile;
-  readonly entries: readonly WorkspaceEntry[];
-  readonly byId: ReadonlyMap<string, WorkspaceEntry>;
-};
+type Snapshot = { readonly revision: number; readonly validUntil: number; readonly feed: Feed };
+
+type Eligible = { readonly item: IndexedTender; readonly hits: readonly ClassifierHit[] };
 
 const notAnalyzed: ReadinessSummary = {
   state: 'not_analyzed',
@@ -90,16 +51,21 @@ export class Workspace implements BotQueries {
   private readonly deps: WorkspaceDeps;
   private snapshot: Snapshot | undefined;
   private building: Promise<Snapshot> | undefined;
-  private generation = 0;
 
   constructor(deps: WorkspaceDeps) {
     this.deps = deps;
   }
 
   invalidate(): void {
-    this.generation += 1;
     this.snapshot = undefined;
     this.building = undefined;
+  }
+
+  async refresh(): Promise<void> {
+    const { snapshot } = this;
+    if (snapshot === undefined || this.isExpired(snapshot) || (await this.isBehind(snapshot))) {
+      await this.rebuild();
+    }
   }
 
   async profile(): Promise<CompanyProfile> {
@@ -123,102 +89,153 @@ export class Workspace implements BotQueries {
     return result;
   }
 
-  async entries(): Promise<readonly WorkspaceEntry[]> {
-    return (await this.current()).entries;
+  async feed(): Promise<Feed> {
+    return (await this.current()).feed;
   }
 
   async entry(id: string): Promise<WorkspaceEntry | undefined> {
-    return (await this.current()).byId.get(id);
+    const entry = (await this.feed()).find(id);
+    if (entry === undefined || entry.verdict.kind === 'relevant') {
+      return entry;
+    }
+    return { ...entry, analysis: await this.analysisOf(entry) };
   }
 
-  async digest(): Promise<readonly DigestEntry[]> {
-    const entries = await this.entries();
-    return entries.flatMap((entry): DigestEntry[] =>
-      entry.verdict.kind === 'relevant'
-        ? [
-            {
-              title: entry.tender.title,
-              nmck: entry.tender.nmck,
-              deadline: entry.tender.applicationDeadline,
-              score: entry.verdict.score,
-              reasons: entry.verdict.reasons.map(relevanceLabel),
-              url: entry.tender.sourceUrl,
-            },
-          ]
-        : [],
-    );
+  async digest(maxEntries: number): Promise<DigestSelection> {
+    const { relevant } = await this.feed();
+    const entries = relevant.slice(0, maxEntries).map(({ tender, verdict }) => ({
+      title: tender.title,
+      nmck: tender.nmck,
+      deadline: tender.applicationDeadline,
+      score: verdict.score,
+      reasons: verdict.reasons.map(relevanceLabel),
+      url: tender.sourceUrl,
+    }));
+    return { entries, total: relevant.length };
   }
 
   async upcomingDeadlines(): Promise<readonly ReminderTarget[]> {
-    const entries = await this.entries();
-    return entries.flatMap((entry): ReminderTarget[] =>
-      entry.verdict.kind === 'relevant' && entry.tender.applicationDeadline !== undefined
-        ? [
-            {
-              procurementId: entry.id,
-              title: entry.tender.title,
-              deadline: entry.tender.applicationDeadline,
-            },
-          ]
-        : [],
+    const { relevant } = await this.feed();
+    return relevant.flatMap(({ id, tender }): ReminderTarget[] =>
+      tender.applicationDeadline === undefined
+        ? []
+        : [{ procurementId: id, title: tender.title, deadline: tender.applicationDeadline }],
     );
   }
 
   private async current(): Promise<Snapshot> {
-    const now = this.deps.now();
-    const cached = this.snapshot;
-    if (cached !== undefined && now.getTime() - cached.builtAt < this.deps.cacheTtlMs) {
-      return cached;
+    const { snapshot } = this;
+    if (snapshot === undefined || this.isExpired(snapshot)) {
+      return this.rebuild();
     }
-    if (this.building === undefined) {
-      const generation = this.generation;
-      const pending: Promise<Snapshot> = this.build(now)
-        .then((built) => {
-          if (generation === this.generation) {
-            this.snapshot = built;
-          }
-          return built;
-        })
-        .finally(() => {
-          if (this.building === pending) {
-            this.building = undefined;
-          }
-        });
-      this.building = pending;
+    if (await this.isBehind(snapshot)) {
+      this.rebuild().catch((error: unknown) => {
+        this.deps.logger.error('feed.rebuild_failed', { message: errorMessage(error) });
+      });
     }
-    return this.building;
+    return snapshot;
   }
 
-  private async build(now: Date): Promise<Snapshot> {
-    const [profile, tenders] = await Promise.all([this.profile(), this.deps.catalog.listCurrent()]);
-    const ranked = rankTenders(
-      tenders,
-      profile,
-      (tender) => ({
-        textRank: termCoverage(profile.keywords, this.deps.library.fullText(tender)),
-        vectorSimilarity: 0,
-      }),
-      now,
-    );
-    const entries = ranked.map(({ tender, verdict }): WorkspaceEntry => {
-      const id = procurementId(tender.key);
-      const analysis = this.deps.analyses.get(id);
-      const report = analysis?.report;
-      const checklist =
-        report === undefined || verdict.kind === 'ineligible'
-          ? undefined
-          : buildChecklist(report.analysis, profile, tender.applicationDeadline, now);
-      const readiness =
-        report === undefined || checklist === undefined
-          ? notAnalyzed
-          : assessReadiness(checklist, report, analysis?.malformedMandatory);
-      return { id, tender, verdict, report, analysis, checklist, readiness };
+  private isExpired(snapshot: Snapshot): boolean {
+    return this.deps.now().getTime() >= snapshot.validUntil;
+  }
+
+  private async isBehind(snapshot: Snapshot): Promise<boolean> {
+    const { index } = this.deps;
+    return snapshot.revision !== index.revision || (await index.isBehind());
+  }
+
+  private rebuild(): Promise<Snapshot> {
+    if (this.building !== undefined) {
+      return this.building;
+    }
+    const pending: Promise<Snapshot> = this.build()
+      .then((built) => {
+        if (this.building === pending) {
+          this.snapshot = built;
+        }
+        return built;
+      })
+      .finally(() => {
+        if (this.building === pending) {
+          this.building = undefined;
+        }
+      });
+    this.building = pending;
+    return pending;
+  }
+
+  private async build(): Promise<Snapshot> {
+    const { index, now } = this.deps;
+    const startedAt = performance.now();
+    await index.catchUp();
+    const profile = await this.profile();
+    const { revision } = index;
+    const moment = now();
+    const { eligible, entries } = await this.splitByEligibility(index.all(), profile, moment);
+    const pacer = createPacer();
+    for (const candidate of eligible) {
+      entries.push(await this.assess(candidate, profile, moment));
+      if (pacer.isDue()) {
+        await pacer.pause();
+      }
+    }
+    const feed = new Feed(entries);
+    this.deps.logger.info('feed.rebuilt', {
+      tenders: entries.length,
+      relevant: feed.relevant.length,
+      durationMs: Math.round(performance.now() - startedAt),
     });
-    return {
-      builtAt: now.getTime(),
-      profile,
-      entries,
-      byId: new Map(entries.map((entry) => [entry.id, entry])),
-    };
+    return { revision, validUntil: feed.nextChangeAt(), feed };
+  }
+
+  private async splitByEligibility(
+    items: readonly IndexedTender[],
+    profile: CompanyProfile,
+    now: Date,
+  ): Promise<{ readonly eligible: readonly Eligible[]; readonly entries: WorkspaceEntry[] }> {
+    const eligible: Eligible[] = [];
+    const entries: WorkspaceEntry[] = [];
+    const pacer = createPacer();
+    for (const item of items) {
+      const { failures, hits } = assessEligibility(item.tender, profile, now);
+      if (failures.length === 0) {
+        eligible.push({ item, hits });
+      } else {
+        entries.push({
+          ...item,
+          verdict: { kind: 'ineligible', failures },
+          analysis: undefined,
+          checklist: undefined,
+          readiness: notAnalyzed,
+        });
+      }
+      if (pacer.isDue()) {
+        await pacer.pause();
+      }
+    }
+    return { eligible, entries };
+  }
+
+  private async assess(
+    { item, hits }: Eligible,
+    profile: CompanyProfile,
+    now: Date,
+  ): Promise<WorkspaceEntry> {
+    const { tender } = item;
+    const textRank = await this.deps.coverage.of(tender, profile.keywords);
+    const verdict = scoreRelevance(tender, profile, hits, { textRank, vectorSimilarity: 0 });
+    const analysis = await this.analysisOf(item);
+    if (analysis === undefined) {
+      return { ...item, verdict, analysis, checklist: undefined, readiness: notAnalyzed };
+    }
+    const { report, malformedMandatory } = analysis;
+    const checklist = buildChecklist(report.analysis, profile, tender.applicationDeadline, now);
+    const readiness = assessReadiness(checklist, report, malformedMandatory);
+    return { ...item, verdict, analysis, checklist, readiness };
+  }
+
+  private analysisOf({ id, tender }: IndexedTender): Promise<StoredAnalysis | undefined> {
+    return this.deps.analyses.find({ procurementId: id, contentHash: tender.contentHash });
   }
 }

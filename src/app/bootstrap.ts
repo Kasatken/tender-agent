@@ -1,29 +1,28 @@
+import type { Logger } from '../kernel/runtime.ts';
 import { OpenRouterModel } from '../modules/analysis/adapters/openrouter-model.ts';
-import type { AnalysisDraft } from '../modules/analysis/index.ts';
-import { verifyAnalysis } from '../modules/analysis/index.ts';
-import { FixtureTenderSource } from '../modules/ingestion/adapters/fixture-tender-source.ts';
-import { MemoryTenderStore } from '../modules/ingestion/adapters/memory-tender-store.ts';
-import type { ProcurementLaw, TenderSource, TenderStore } from '../modules/ingestion/index.ts';
-import { ingestBatch, procurementLaws } from '../modules/ingestion/index.ts';
-import type { Logger } from '../modules/notifications/index.ts';
-import { JsonFileProfileStore } from '../modules/profiles/adapters/json-file-profile-store.ts';
-import { MemoryProfileStore } from '../modules/profiles/adapters/memory-profile-store.ts';
+import type { ReminderLog } from '../modules/notifications/index.ts';
 import type { ProfileInput, ProfileRepository } from '../modules/profiles/index.ts';
 import { updateProfile } from '../modules/profiles/index.ts';
 import { AnalysisJobs } from './analysis-jobs.ts';
+import { sleep } from './background/periodic.ts';
 import type { AppConfig, OpenRouterConfig } from './config.ts';
-import { buildDemoDataset } from './demo/dataset.ts';
-import { createDocumentLibrary } from './document-library.ts';
-import type { DocumentLibrary, StoredAnalysis } from './workspace.ts';
+import { demoProfile } from './demo/demo-profile.ts';
+import { createDemoPipeline } from './demo/pipeline.ts';
+import { DocumentLibrary } from './document-library.ts';
+import { KeywordCoverage } from './feed/keyword-coverage.ts';
+import { TenderIndex } from './feed/tender-index.ts';
+import type { Storage } from './storage.ts';
+import { openStorage } from './storage.ts';
+import { TenderUpdates } from './tender-updates.ts';
 import { Workspace } from './workspace.ts';
-
-export type VerificationTotals = { readonly total: number; readonly verified: number };
 
 export type Application = {
   readonly workspace: Workspace;
   readonly library: DocumentLibrary;
-  readonly verification: VerificationTotals;
+  readonly updates: TenderUpdates;
+  readonly reminders: ReminderLog;
   readonly analysisJobs: AnalysisJobs | undefined;
+  readonly close: () => Promise<void>;
 };
 
 export type ApplicationOptions = {
@@ -31,32 +30,26 @@ export type ApplicationOptions = {
   readonly signal?: AbortSignal;
 };
 
+type Runtime = {
+  readonly now: () => Date;
+  readonly logger: Logger;
+  readonly signal: AbortSignal;
+  readonly fetch: typeof fetch;
+};
+
 const quoteOptions = { minChars: 20 };
-const ingestBatchSize = 500;
-const rankingCacheTtlMs = 30_000;
+const spendWindowMs = 30 * 24 * 3_600_000;
 const modelRequestTimeoutMs = 180_000;
 const maxModelInputChars = 400_000;
 const maxParallelAnalyses = 2;
-
-const ingestEverything = async (
-  source: TenderSource,
-  store: TenderStore,
-  law: ProcurementLaw,
-): Promise<void> => {
-  let exhausted = false;
-  while (!exhausted) {
-    const result = await ingestBatch(source, store, { law, batchSize: ingestBatchSize });
-    if (!result.ok) {
-      throw new Error(`Ingestion of ${law} failed: ${result.error.kind}`);
-    }
-    exhausted = result.value.exhausted;
-  }
+const syncPolicy = {
+  batchSize: 500,
+  maxBatches: 1000,
+  batchPauseMs: 0,
+  maxAttempts: 5,
+  baseDelayMs: 2000,
+  maxDelayMs: 60_000,
 };
-
-const createProfileRepository = (config: AppConfig): ProfileRepository =>
-  config.dataDir === undefined
-    ? new MemoryProfileStore()
-    : new JsonFileProfileStore(config.dataDir);
 
 const seedProfileIfMissing = async (
   profiles: ProfileRepository,
@@ -72,35 +65,13 @@ const seedProfileIfMissing = async (
   }
 };
 
-const verifyDrafts = (
-  drafts: ReadonlyMap<string, AnalysisDraft>,
+const createAnalysisJobs = (
+  settings: OpenRouterConfig,
+  storage: Storage,
   library: DocumentLibrary,
-): { analyses: Map<string, StoredAnalysis>; totals: VerificationTotals } => {
-  const analyses = new Map<string, StoredAnalysis>();
-  let total = 0;
-  let verified = 0;
-  for (const [procurementId, draft] of drafts) {
-    const report = verifyAnalysis(draft, library.pageText, quoteOptions);
-    analyses.set(procurementId, { report, malformedMandatory: 0, source: { kind: 'demo' } });
-    total += report.stats.total;
-    verified += report.stats.verified;
-  }
-  return { analyses, totals: { total, verified } };
-};
-
-type JobWiring = {
-  readonly settings: OpenRouterConfig;
-  readonly library: DocumentLibrary;
-  readonly analyses: Map<string, StoredAnalysis>;
-  readonly onAnalyzed: () => void;
-  readonly logger: Logger;
-  readonly now: () => Date;
-  readonly options: ApplicationOptions;
-};
-
-const createAnalysisJobs = (wiring: JobWiring): AnalysisJobs => {
-  const { settings, options } = wiring;
-  const fetchImpl = options.fetch ?? fetch;
+  workspace: Workspace,
+  runtime: Runtime,
+): AnalysisJobs => {
   const model = new OpenRouterModel({
     apiKey: settings.apiKey,
     model: settings.model,
@@ -108,23 +79,27 @@ const createAnalysisJobs = (wiring: JobWiring): AnalysisJobs => {
     zeroDataRetention: settings.zeroDataRetention,
     maxOutputTokens: settings.maxOutputTokens,
     requestTimeoutMs: modelRequestTimeoutMs,
-    fetch: (url, init) => fetchImpl(url, init),
+    fetch: (url, init) => runtime.fetch(url, init),
   });
+  runtime.logger.info('analysis.model_enabled', { model: model.name });
   return new AnalysisJobs({
     model,
-    library: wiring.library,
-    store: wiring.analyses,
+    library,
+    repository: storage.analyses,
+    ledger: storage.spendLedger({
+      limitMicros: settings.maxCostTotalMicros,
+      windowMs: spendWindowMs,
+    }),
     limits: {
       maxCostPerTenderMicros: settings.maxCostPerTenderMicros,
       maxInputChars: maxModelInputChars,
       quote: quoteOptions,
     },
-    totalBudgetMicros: settings.maxCostTotalMicros,
     maxParallel: maxParallelAnalyses,
-    onAnalyzed: wiring.onAnalyzed,
-    logger: wiring.logger,
-    signal: options.signal ?? new AbortController().signal,
-    now: wiring.now,
+    onAnalyzed: () => workspace.invalidate(),
+    logger: runtime.logger,
+    signal: runtime.signal,
+    now: runtime.now,
   });
 };
 
@@ -134,50 +109,56 @@ export const createApplication = async (
   logger: Logger,
   options: ApplicationOptions = {},
 ): Promise<Application> => {
-  const dataset = buildDemoDataset(config.tenantId, now());
+  const runtime: Runtime = {
+    now,
+    logger,
+    signal: options.signal ?? new AbortController().signal,
+    fetch: options.fetch ?? fetch,
+  };
+  const storage = openStorage(config.dataDir, now);
+  await seedProfileIfMissing(storage.profiles, demoProfile(config.tenantId, now()));
 
-  const store = new MemoryTenderStore();
-  const source = new FixtureTenderSource('demo', dataset.tenders);
-  for (const law of procurementLaws) {
-    await ingestEverything(source, store, law);
-  }
-
-  const profiles = createProfileRepository(config);
-  await seedProfileIfMissing(profiles, dataset.profile);
-
-  const library = createDocumentLibrary(dataset.documents);
-  const { analyses, totals } = verifyDrafts(dataset.drafts, library);
-
-  logger.info('app.bootstrapped', {
-    tenders: (await store.listCurrent()).length,
-    outboxEvents: store.drainOutbox().length,
-    citationsTotal: totals.total,
-    citationsVerified: totals.verified,
-  });
-
+  const library = new DocumentLibrary(storage.documents);
   const workspace = new Workspace({
     tenantId: config.tenantId,
-    catalog: store,
-    profiles,
-    analyses,
-    library,
+    index: new TenderIndex(storage.tenders),
+    coverage: new KeywordCoverage((tender) => library.fullText(tender)),
+    profiles: storage.profiles,
+    analyses: storage.analyses,
+    logger,
     now,
-    cacheTtlMs: rankingCacheTtlMs,
   });
+  const updates = new TenderUpdates({
+    pipeline: createDemoPipeline({
+      tenderCount: config.demoTenders,
+      tenders: storage.tenders,
+      documents: storage.documents,
+      analyses: storage.analyses,
+      quote: quoteOptions,
+      policy: syncPolicy,
+      sleep,
+      signal: runtime.signal,
+      now,
+    }),
+    onChanged: () => workspace.refresh(),
+    logger,
+    now,
+  });
+  await updates.run();
+
   const analysisJobs =
     config.openRouter === undefined
       ? undefined
-      : createAnalysisJobs({
-          settings: config.openRouter,
-          library,
-          analyses,
-          onAnalyzed: () => workspace.invalidate(),
-          logger,
-          now,
-          options,
-        });
-  if (analysisJobs !== undefined) {
-    logger.info('analysis.model_enabled', { model: analysisJobs.modelName });
-  }
-  return { workspace, library, verification: totals, analysisJobs };
+      : createAnalysisJobs(config.openRouter, storage, library, workspace, runtime);
+  return {
+    workspace,
+    library,
+    updates,
+    reminders: storage.reminders,
+    analysisJobs,
+    close: async () => {
+      await analysisJobs?.settled();
+      storage.close();
+    },
+  };
 };

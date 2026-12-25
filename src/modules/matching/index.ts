@@ -10,5 +10,11 @@ export type {
   RelevanceVerdict,
   SearchSignals,
 } from './domain/relevance.ts';
-export { assessRelevance, noSignals, rankTenders, relevanceWeights } from './domain/relevance.ts';
-export { termCoverage } from './domain/text-rank.ts';
+export {
+  assessRelevance,
+  compareByRelevance,
+  noSignals,
+  relevanceWeights,
+  scoreRelevance,
+} from './domain/relevance.ts';
+export { foundTerms, termCoverage } from './domain/text-rank.ts';

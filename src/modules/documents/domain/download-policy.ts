@@ -67,7 +67,7 @@ export const checkRedirect = (
   if (hops > policy.maxRedirects) {
     return err({ kind: 'download.too_many_redirects', hops });
   }
-  const resolved = URL.canParse(location, base) ? new URL(location, base).href : location;
+  const resolved = URL.parse(location, base.href)?.href ?? location;
   return checkDownloadUrl(resolved, policy);
 };
 

@@ -12,6 +12,7 @@
     "dev": "node --env-file-if-exists=.env --watch src/app/main.ts",
     "test": "node --test --test-reporter=spec \"src/**/*.test.ts\" \"scripts/**/*.test.ts\"",
     "smoke": "node scripts/smoke.ts",
+    "bench": "node scripts/bench.ts",
     "screenshots": "node scripts/screenshots.ts",
     "check:comments": "node scripts/check-comments.ts",
     "check:boundaries": "node scripts/check-boundaries.ts",

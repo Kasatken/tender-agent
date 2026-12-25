@@ -2,7 +2,9 @@ import { once } from 'node:events';
 import type { Server } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import type { Logger } from '../modules/notifications/index.ts';
+import type { Logger } from '../kernel/runtime.ts';
+import { runPeriodically } from './background/periodic.ts';
+import type { Application } from './bootstrap.ts';
 import { createApplication } from './bootstrap.ts';
 import { parseConfig } from './config.ts';
 import { allowedHostnames } from './http/host-guard.ts';
@@ -12,23 +14,29 @@ import { StaticFiles } from './http/static-files.ts';
 import { createJsonLogger } from './logger.ts';
 import { startTelegram } from './telegram.ts';
 
+type Running = {
+  readonly app: Application;
+  readonly server: Server;
+  readonly background: readonly Promise<void>[];
+  readonly shutdown: AbortController;
+  readonly logger: Logger;
+};
+
 const webRoot = fileURLToPath(new URL('../../web/', import.meta.url));
 const maxRequestBodyBytes = 64 * 1024;
 const forcedShutdownAfterMs = 10_000;
 
 const stopGracefully = async (
-  server: Server,
-  background: readonly Promise<void>[],
-  shutdown: AbortController,
-  logger: Logger,
+  { app, server, background, shutdown, logger }: Running,
   signalName: string,
 ): Promise<void> => {
   logger.info('app.stopping', { signal: signalName });
   shutdown.abort();
   const serverClosed = new Promise<void>((resolve) => server.close(() => resolve()));
   server.closeIdleConnections();
+  const finished = Promise.all([serverClosed, ...background]).then(() => app.close());
   const forcedClose = delay(forcedShutdownAfterMs).then(() => server.closeAllConnections());
-  await Promise.race([Promise.all([serverClosed, ...background]), forcedClose]);
+  await Promise.race([finished, forcedClose]);
   logger.info('app.stopped');
   process.exit(0);
 };
@@ -45,18 +53,20 @@ const main = async (): Promise<void> => {
   const now = () => new Date();
 
   const shutdown = new AbortController();
-  const app = await createApplication(config, now, logger, { signal: shutdown.signal });
+  const { signal } = shutdown;
+  const app = await createApplication(config, now, logger, { signal });
+  const { workspace, library, analysisJobs, updates, reminders } = app;
   const router = createApiRouter({
-    workspace: app.workspace,
-    library: app.library,
-    analysisJobs: app.analysisJobs,
+    workspace,
+    library,
+    analysisJobs,
+    updates,
     now,
     publicUrl: config.publicUrl,
     meta: {
       demo: true,
       botEnabled: config.telegram !== undefined,
-      verification: app.verification,
-      model: app.analysisJobs?.modelName ?? null,
+      model: analysisJobs?.modelName ?? null,
     },
   });
   const server = createHttpServer({
@@ -72,11 +82,15 @@ const main = async (): Promise<void> => {
   await once(server, 'listening');
   logger.info('http.listening', { url: config.publicUrl });
 
-  const background = startTelegram(config, app.workspace, logger, shutdown.signal);
+  const ingestion = { name: 'ingestion', intervalMs: config.ingestIntervalMs };
+  const background = [
+    runPeriodically({ ...ingestion, run: () => updates.run() }, logger, signal),
+    ...startTelegram(config, { workspace, reminders, logger, signal }),
+  ];
 
   const onSignal = (signalName: string) => () => {
-    if (!shutdown.signal.aborted) {
-      void stopGracefully(server, background, shutdown, logger, signalName);
+    if (!signal.aborted) {
+      void stopGracefully({ app, server, background, shutdown, logger }, signalName);
     }
   };
   process.once('SIGINT', onSignal('SIGINT'));

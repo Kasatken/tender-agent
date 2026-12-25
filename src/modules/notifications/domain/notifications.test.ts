@@ -31,7 +31,7 @@ describe('deadline reminders', () => {
     );
     assert.deepEqual(
       plan.send.map((reminder) => reminder.idempotencyKey),
-      ['reminder:chat-1:44-FZ:1:72h'],
+      ['reminder:chat-1:44-FZ:1:2026-11-10T09:00:00.000Z:72h'],
     );
   });
 
@@ -48,13 +48,13 @@ describe('deadline reminders', () => {
       [3],
     );
     assert.deepEqual(plan.superseded, [
-      reminderKey('chat-1', '44-FZ:1', 24),
-      reminderKey('chat-1', '44-FZ:1', 72),
+      reminderKey('chat-1', target, 24),
+      reminderKey('chat-1', target, 72),
     ]);
   });
 
   it('is idempotent and silent after the deadline', () => {
-    const sent = new Set([reminderKey('chat-1', '44-FZ:1', 72)]);
+    const sent = new Set([reminderKey('chat-1', target, 72)]);
     const again = planReminders(
       'chat-1',
       [target],
@@ -71,6 +71,22 @@ describe('deadline reminders', () => {
       new Date('2026-11-10T09:00:00Z'),
     );
     assert.deepEqual(late.send, []);
+  });
+
+  it('reminds again when the customer moves the deadline', () => {
+    const sent = new Set(offsets.map((offset) => reminderKey('chat-1', target, offset)));
+    const extended = { ...target, deadline: new Date('2026-11-20T09:00:00Z') };
+    const plan = planReminders(
+      'chat-1',
+      [extended],
+      offsets,
+      sent,
+      new Date('2026-11-17T10:00:00Z'),
+    );
+    assert.deepEqual(
+      plan.send.map((reminder) => reminder.offsetHours),
+      [72],
+    );
   });
 });
 

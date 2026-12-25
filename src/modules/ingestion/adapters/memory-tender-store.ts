@@ -1,5 +1,6 @@
 import type {
   BatchCommit,
+  CatalogChanges,
   SourceCursor,
   TenderCatalog,
   TenderStore,
@@ -12,8 +13,7 @@ export class MemoryTenderStore implements TenderStore, TenderCatalog {
   private readonly versions = new Map<string, Tender>();
   private readonly current = new Map<string, string>();
   private readonly cursors = new Map<string, SourceCursor>();
-  private readonly outbox: TenderStoredEvent[] = [];
-  private readonly seenEvents = new Set<string>();
+  private readonly journal: TenderStoredEvent[] = [];
 
   async loadCursor(sourceName: string, law: ProcurementLaw): Promise<SourceCursor | undefined> {
     return this.cursors.get(`${sourceName}:${law}`);
@@ -53,27 +53,22 @@ export class MemoryTenderStore implements TenderStore, TenderCatalog {
         this.current.set(procurementId(change.tender.key), id);
       }
     }
-    for (const event of commit.events) {
-      if (!this.seenEvents.has(event.idempotencyKey)) {
-        this.seenEvents.add(event.idempotencyKey);
-        this.outbox.push(event);
-      }
-    }
+    this.journal.push(...commit.events);
     this.cursors.set(`${commit.sourceName}:${commit.law}`, commit.cursor);
   }
 
-  async listCurrent(): Promise<readonly Tender[]> {
-    return [...this.current.values()]
+  async changesSince(revision: number, maxEvents: number): Promise<CatalogChanges> {
+    const events = this.journal.slice(revision, revision + maxEvents);
+    const changed = new Set(events.map((event) => tenderKeyId(event.key)));
+    const tenders = [...changed]
       .map((id) => this.versions.get(id))
-      .filter((tender): tender is Tender => tender !== undefined);
+      .filter((tender): tender is Tender => tender !== undefined)
+      .filter((tender) => this.current.get(procurementId(tender.key)) === tenderKeyId(tender.key));
+    return { tenders, revision: revision + events.length };
   }
 
   async findCurrent(id: string): Promise<Tender | undefined> {
     const currentId = this.current.get(id);
     return currentId === undefined ? undefined : this.versions.get(currentId);
-  }
-
-  drainOutbox(): readonly TenderStoredEvent[] {
-    return this.outbox.splice(0, this.outbox.length);
   }
 }

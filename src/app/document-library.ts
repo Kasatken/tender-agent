@@ -1,40 +1,30 @@
 import type { DocumentPage } from '../modules/analysis/index.ts';
+import type { DocumentTextStore } from '../modules/documents/index.ts';
 import type { Tender } from '../modules/ingestion/index.ts';
-import type { DemoDocument } from './demo/notice.ts';
-import type { DocumentLibrary } from './workspace.ts';
 
-export const createDocumentLibrary = (documents: readonly DemoDocument[]): DocumentLibrary => {
-  const documentsById = new Map(documents.map((document) => [document.documentId, document]));
-  const fullTextByVersion = new Map<string, string>();
+const documentIds = (tender: Tender): readonly string[] =>
+  tender.documents.map((document) => document.documentId);
 
-  const pagesOf = (tender: Tender): readonly string[] =>
-    tender.documents.flatMap((reference) => documentsById.get(reference.documentId)?.pages ?? []);
+export class DocumentLibrary {
+  private readonly store: DocumentTextStore;
 
-  return {
-    pages: (tender): readonly DocumentPage[] =>
-      tender.documents.flatMap((reference) => {
-        const document = documentsById.get(reference.documentId);
-        return (document?.pages ?? []).map((text, index) => ({
-          documentId: reference.documentId,
-          documentName: document?.name ?? reference.fileName,
-          page: index + 1,
-          text,
-        }));
-      }),
+  constructor(store: DocumentTextStore) {
+    this.store = store;
+  }
 
-    documentName: (documentId) => documentsById.get(documentId)?.name,
+  names(tender: Tender): Promise<ReadonlyMap<string, string>> {
+    return this.store.names(documentIds(tender));
+  }
 
-    pageText: (documentId, page) => documentsById.get(documentId)?.pages[page - 1],
+  async pages(tender: Tender): Promise<readonly DocumentPage[]> {
+    const documents = await this.store.load(documentIds(tender));
+    return documents.flatMap(({ documentId, name, pages }) =>
+      pages.map((text, index) => ({ documentId, documentName: name, page: index + 1, text })),
+    );
+  }
 
-    fullText: (tender) => {
-      const versionKey = `${tender.key.law}:${tender.key.registryNumber}:${tender.contentHash}`;
-      const cached = fullTextByVersion.get(versionKey);
-      if (cached !== undefined) {
-        return cached;
-      }
-      const text = [tender.title, ...pagesOf(tender)].join('\n');
-      fullTextByVersion.set(versionKey, text);
-      return text;
-    },
-  };
-};
+  async fullText(tender: Tender): Promise<string> {
+    const documents = await this.store.load(documentIds(tender));
+    return [tender.title, ...documents.flatMap((document) => document.pages)].join('\n');
+  }
+}

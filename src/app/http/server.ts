@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, Server, ServerResponse } from 'node:http';
 import { createServer } from 'node:http';
-import type { Logger } from '../../modules/notifications/index.ts';
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
+import type { Logger } from '../../kernel/runtime.ts';
+import { errorMessage } from '../../kernel/runtime.ts';
 import { isAllowedHost } from './host-guard.ts';
 import type { ApiResponse, Router } from './router.ts';
 import type { StaticFiles } from './static-files.ts';
@@ -71,21 +74,40 @@ const readJsonBody = async (request: IncomingMessage, maxBytes: number): Promise
   }
 };
 
-const sendJson = (response: ServerResponse, result: ApiResponse, headOnly: boolean): void => {
-  const payload = JSON.stringify(result.body);
-  response.writeHead(result.status, {
-    ...securityHeaders,
-    'content-type': 'application/json; charset=utf-8',
-    'cache-control': 'no-store',
-    'content-length': Buffer.byteLength(payload),
-  });
-  response.end(headOnly ? undefined : payload);
-};
-
-const errorBody = (code: string, message: string) => ({ error: { code, message, fields: [] } });
+const compress = promisify(gzip);
+const minCompressedBytes = 1024;
 
 const acceptsGzip = (request: IncomingMessage): boolean =>
   /\bgzip\b/.test(String(request.headers['accept-encoding'] ?? ''));
+
+const sendJson = async (
+  request: IncomingMessage,
+  response: ServerResponse,
+  { status, body }: ApiResponse,
+): Promise<void> => {
+  const payload = Buffer.from(JSON.stringify(body));
+  const gzipped =
+    payload.length >= minCompressedBytes && acceptsGzip(request)
+      ? await compress(payload)
+      : undefined;
+  const content = gzipped ?? payload;
+  response.writeHead(status, {
+    ...securityHeaders,
+    'content-type': 'application/json; charset=utf-8',
+    'cache-control': 'no-store',
+    vary: 'accept-encoding',
+    'content-length': content.length,
+    ...(gzipped === undefined ? {} : { 'content-encoding': 'gzip' }),
+  });
+  response.end(request.method === 'HEAD' ? undefined : content);
+};
+
+const errorResponse = (status: number, code: string, message: string): ApiResponse => ({
+  status,
+  body: { error: { code, message, fields: [] } },
+});
+
+const methodNotAllowed = errorResponse(405, 'method_not_allowed', 'Метод не поддерживается');
 
 const serveStatic = async (
   deps: HttpServerDeps,
@@ -95,11 +117,7 @@ const serveStatic = async (
 ): Promise<void> => {
   const asset = await deps.files.load(pathname);
   if (asset === undefined) {
-    sendJson(
-      response,
-      { status: 404, body: errorBody('not_found', 'Страница не найдена') },
-      request.method === 'HEAD',
-    );
+    await sendJson(request, response, errorResponse(404, 'not_found', 'Страница не найдена'));
     return;
   }
   const baseHeaders = {
@@ -131,23 +149,14 @@ const handleApi = async (
   url: URL,
 ): Promise<void> => {
   const method = request.method ?? 'GET';
-  const headOnly = method === 'HEAD';
   const match = deps.router.match(method, url.pathname);
   if (match.kind === 'not_found') {
-    sendJson(
-      response,
-      { status: 404, body: errorBody('not_found', 'Метод API не найден') },
-      headOnly,
-    );
+    await sendJson(request, response, errorResponse(404, 'not_found', 'Метод API не найден'));
     return;
   }
   if (match.kind === 'method_not_allowed') {
     response.setHeader('allow', match.allow.join(', '));
-    sendJson(
-      response,
-      { status: 405, body: errorBody('method_not_allowed', 'Метод не поддерживается') },
-      headOnly,
-    );
+    await sendJson(request, response, methodNotAllowed);
     return;
   }
   let body: unknown;
@@ -158,11 +167,8 @@ const handleApi = async (
     }
     body = await readJsonBody(request, deps.maxBodyBytes);
   }
-  sendJson(
-    response,
-    await match.handler({ params: match.params, query: url.searchParams, body }),
-    headOnly,
-  );
+  const result = await match.handler({ params: match.params, query: url.searchParams, body });
+  await sendJson(request, response, result);
 };
 
 const parseRequestUrl = (request: IncomingMessage): URL => {
@@ -201,33 +207,20 @@ export const createHttpServer = (deps: HttpServerDeps): Server =>
         await serveStatic(deps, request, response, url.pathname);
       } else {
         response.setHeader('allow', 'GET, HEAD');
-        sendJson(
-          response,
-          { status: 405, body: errorBody('method_not_allowed', 'Метод не поддерживается') },
-          false,
-        );
+        await sendJson(request, response, methodNotAllowed);
       }
     } catch (error) {
       if (response.headersSent) {
         response.destroy();
         return;
       }
-      if (error instanceof HttpError) {
-        sendJson(
-          response,
-          { status: error.status, body: errorBody(error.code, error.message) },
-          false,
-        );
-        return;
+      const known = error instanceof HttpError;
+      if (!known) {
+        deps.logger.error('http.unhandled', { requestId, message: errorMessage(error) });
       }
-      deps.logger.error('http.unhandled', {
-        requestId,
-        message: error instanceof Error ? error.message : String(error),
-      });
-      sendJson(
-        response,
-        { status: 500, body: errorBody('internal', 'Внутренняя ошибка сервера') },
-        false,
-      );
+      const answer = known
+        ? errorResponse(error.status, error.code, error.message)
+        : errorResponse(500, 'internal', 'Внутренняя ошибка сервера');
+      await sendJson(request, response, answer).catch(() => response.destroy());
     }
   });

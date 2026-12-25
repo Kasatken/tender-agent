@@ -34,14 +34,14 @@ describe('memory tender store with fixture source', () => {
     const second = await ingestBatch(source, store, { law: '44-FZ', batchSize: 2 });
     assert.ok(first.ok && !first.value.exhausted);
     assert.ok(second.ok && second.value.exhausted);
-    const current = await store.listCurrent();
+    const { tenders, revision } = await store.changesSince(0, 100);
     assert.deepEqual(
-      current.map((item) => `${item.key.registryNumber}:${item.key.version}`).sort(),
+      tenders.map((item) => `${item.key.registryNumber}:${item.key.version}`).sort(),
       ['1:1', '2:0'],
     );
     assert.equal((await store.findCurrent('44-FZ:1'))?.contentHash, 'b');
-    assert.equal(store.drainOutbox().length, 3);
-    assert.equal(store.drainOutbox().length, 0);
+    assert.equal(revision, 3);
+    assert.deepEqual(await store.changesSince(revision, 100), { tenders: [], revision });
   });
 
   it('reports a cursor it cannot read as a malformed response', async () => {

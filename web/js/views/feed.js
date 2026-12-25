@@ -3,7 +3,8 @@ import { createEmptyState } from '../components/empty-folder.js';
 import { icon } from '../components/icons.js';
 import { createReadinessBar } from '../components/readiness-bar.js';
 import { createSegmented } from '../components/segmented.js';
-import { cardState, createTenderCard, createTenderRow } from '../components/tender-card.js';
+import { createTenderCard, createTenderRow } from '../components/tender-card.js';
+import { showToast } from '../components/toast.js';
 import { h, mount } from '../core/dom.js';
 import { moneyCompact, percent, plural } from '../core/format.js';
 import { animate, countUp, easeOut, viewTransition } from '../core/motion.js';
@@ -19,31 +20,23 @@ const filters = {
 };
 
 const searchDebounceMs = 250;
+const pageSize = 40;
+const tenderForms = ['закупка', 'закупки', 'закупок'];
 
-const deadlineKey = ({ deadline, hoursLeft }) => {
-  if (deadline === null) {
-    return '8';
-  }
-  return hoursLeft < 0 ? `9${deadline}` : deadline;
-};
-
-const sorters = {
-  score: (left, right) => right.verdict.score - left.verdict.score,
-  deadline: (left, right) => deadlineKey(left).localeCompare(deadlineKey(right)),
-  price: (left, right) => (right.nmckKopecks ?? 0) - (left.nmckKopecks ?? 0),
-};
-
-const visibleItems = (items) =>
-  items
-    .filter((item) => filters.readiness === undefined || cardState(item) === filters.readiness)
-    .sort(sorters[filters.sort]);
-
-const overviewRequest = () => ({
+const overviewRequest = (offset) => ({
   show: filters.onlyRelevant ? 'relevant' : 'all',
-  limit: 200,
+  sort: filters.sort,
+  limit: pageSize,
+  offset,
   ...(filters.law === 'all' ? {} : { law: filters.law }),
+  ...(filters.readiness === undefined ? {} : { state: filters.readiness }),
   ...(filters.query.trim() === '' ? {} : { q: filters.query.trim() }),
 });
+
+const countText = (shown, total) => {
+  const all = `${total} ${plural(total, tenderForms)}`;
+  return shown < total ? `Показано ${shown} из ${total}` : all;
+};
 
 const pageHeader = () =>
   h(
@@ -111,11 +104,11 @@ const summaryFact = (label, value, { caption, tone } = {}) =>
     h('dd', null, value, caption === undefined ? null : h('small', null, caption)),
   );
 
-const summaryPanel = (stats, meta, readinessBar) => {
+const summaryPanel = (stats, readinessBar) => {
   const relevant = h('strong', null, '0');
   const nmck = h('span', null, moneyCompact(0));
   const closing = h('span', null, '0');
-  const { total, verified } = meta.verification;
+  const { total, verified } = stats.citations;
   countUp(relevant, stats.relevant);
   countUp(nmck, stats.relevantNmckKopecks, { format: moneyCompact, duration: 1100 });
   countUp(closing, stats.closingIn72h);
@@ -172,29 +165,43 @@ const folderSkeletons = (count) =>
 export const renderFeed = async (container, { meta }) => {
   const overviewSlot = h('div', null, h('div', { class: 'skeleton', style: { height: '200px' } }));
   const cardsSlot = h('div', { class: 'cards', 'aria-busy': 'true' }, folderSkeletons(4));
+  const moreSlot = h('div', { class: 'more' });
   const resultCount = h('p', { class: 'result-count', 'aria-live': 'polite' });
-  let latest;
+  let items = [];
+  let total = 0;
   let renderedStats = '';
   let readinessBar;
   let requestNumber = 0;
   let searchTimer;
 
+  const createCards = (tenders, { entrance }) => {
+    const createItem = filters.layout === 'rows' ? createTenderRow : createTenderCard;
+    return tenders.map((item, index) => {
+      const card = createItem(item, index, filters.query);
+      card.classList.toggle('enter', entrance);
+      return card;
+    });
+  };
+
+  const renderProgress = () => {
+    resultCount.textContent = countText(items.length, total);
+    const rest = total - items.length;
+    const button = h(
+      'button',
+      { class: 'btn btn--ghost', type: 'button', 'data-ripple': true, onclick: loadMore },
+      `Показать ещё ${Math.min(rest, pageSize)}`,
+    );
+    mount(moreSlot, rest > 0 && items.length > 0 ? button : null);
+  };
+
   const renderCards = ({ entrance }) => {
-    const items = visibleItems(latest.items);
-    const noun = plural(items.length, ['закупка', 'закупки', 'закупок']);
-    resultCount.textContent = `${items.length} ${noun}`;
     cardsSlot.removeAttribute('aria-busy');
     cardsSlot.classList.toggle('cards--rows', filters.layout === 'rows');
-    if (items.length === 0) {
-      mount(cardsSlot, emptyState(resetFilters));
-      return;
-    }
-    const createItem = filters.layout === 'rows' ? createTenderRow : createTenderCard;
-    const cards = items.map((item, index) => createItem(item, index, filters.query));
-    if (entrance) {
-      cards.forEach((card) => card.classList.add('enter'));
-    }
-    mount(cardsSlot, cards);
+    renderProgress();
+    mount(
+      cardsSlot,
+      items.length === 0 ? emptyState(resetFilters) : createCards(items, { entrance }),
+    );
   };
 
   const morphCards = () => {
@@ -204,30 +211,30 @@ export const renderFeed = async (container, { meta }) => {
   const selectReadiness = (state) => {
     filters.readiness = filters.readiness === state ? undefined : state;
     readinessBar.highlight(filters.readiness);
-    morphCards();
+    load();
   };
 
-  const renderOverview = () => {
-    const statsKey = JSON.stringify(latest.stats);
+  const renderOverview = (stats) => {
+    const statsKey = JSON.stringify(stats);
     if (statsKey === renderedStats) {
       return;
     }
     renderedStats = statsKey;
-    readinessBar = createReadinessBar({ stats: latest.stats, onSelect: selectReadiness });
+    readinessBar = createReadinessBar({ stats, onSelect: selectReadiness });
     readinessBar.highlight(filters.readiness);
-    mount(overviewSlot, summaryPanel(latest.stats, meta, readinessBar.element));
+    mount(overviewSlot, summaryPanel(stats, readinessBar.element));
   };
 
   const load = async () => {
     const current = ++requestNumber;
-    const isFirstLoad = latest === undefined;
+    const isFirstLoad = renderedStats === '';
     try {
-      const data = await api.overview(overviewRequest());
+      const page = await api.overview(overviewRequest(0));
       if (current !== requestNumber) {
         return;
       }
-      latest = data;
-      renderOverview();
+      ({ items, total } = page);
+      renderOverview(page.stats);
       if (isFirstLoad) {
         renderCards({ entrance: true });
       } else {
@@ -235,7 +242,33 @@ export const renderFeed = async (container, { meta }) => {
       }
     } catch (error) {
       if (current === requestNumber) {
+        mount(moreSlot);
         mount(cardsSlot, errorState(error.message, load));
+      }
+    }
+  };
+
+  const loadMore = async (event) => {
+    const button = event.currentTarget;
+    const current = ++requestNumber;
+    button.disabled = true;
+    try {
+      const page = await api.overview(overviewRequest(items.length));
+      if (current !== requestNumber) {
+        return;
+      }
+      const known = new Set(items.map((item) => item.id));
+      const added = page.items.filter((item) => !known.has(item.id));
+      const cards = createCards(added, { entrance: true });
+      items = [...items, ...added];
+      total = added.length === 0 ? items.length : page.total;
+      cardsSlot.append(...cards);
+      renderProgress();
+      cards[0]?.querySelector('a')?.focus({ preventScroll: true });
+    } catch (error) {
+      if (current === requestNumber) {
+        button.disabled = false;
+        showToast(error.message, 'error');
       }
     }
   };
@@ -295,7 +328,7 @@ export const renderFeed = async (container, { meta }) => {
     ],
     onChange: (sort) => {
       filters.sort = sort;
-      morphCards();
+      load();
     },
   });
 
@@ -357,6 +390,7 @@ export const renderFeed = async (container, { meta }) => {
         h('div', { class: 'list-head__controls' }, sortControl, layoutControl),
       ),
       cardsSlot,
+      moreSlot,
     ),
   );
   await load();

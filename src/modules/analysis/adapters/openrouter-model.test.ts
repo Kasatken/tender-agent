@@ -91,21 +91,29 @@ const signal = new AbortController().signal;
 
 const errorKind = async (reply: () => Response | Promise<Response>): Promise<unknown> => {
   const { model } = setup(reply);
-  const result = await model.analyze(pages, signal);
+  const { answer: result } = await model.analyze(pages, signal);
   return result.ok ? 'ok' : result.error;
+};
+
+const costAfter = async (
+  reply: () => Response | Promise<Response>,
+  { knowsPrices = true } = {},
+): Promise<unknown> => {
+  const { model } = setup(reply);
+  if (knowsPrices) {
+    await model.estimateCostMicros(pages);
+  }
+  return (await model.analyze(pages, signal)).cost;
 };
 
 describe('openrouter model', () => {
   it('asks for strict JSON with private routing and reads the verified answer', async () => {
     const { model, calls } = setup(() => completion(JSON.stringify(answer)));
-    const result = await model.analyze(pages, signal);
+    const { answer: result, cost } = await model.analyze(pages, signal);
     assert.ok(result.ok);
     assert.equal(result.value.draft.requirements.length, 1);
-    assert.deepEqual(result.value.usage, {
-      inputTokens: 1000,
-      outputTokens: 200,
-      costMicros: 6100,
-    });
+    assert.deepEqual(result.value.usage, { inputTokens: 1000, outputTokens: 200 });
+    assert.deepEqual(cost, { kind: 'billed', micros: 6100 });
 
     const request = calls.find((call) => call.url.endsWith('/chat/completions'));
     assert.ok(request);
@@ -193,9 +201,16 @@ describe('openrouter model', () => {
     assert.equal((prose as { kind: string }).kind, 'model.bad_answer');
   });
 
+  it('does not mistake an explicit absence of errors for a failure', async () => {
+    const choice = { finish_reason: 'stop', error: null };
+    const message = { role: 'assistant', content: JSON.stringify(answer) };
+    const { model } = setup(() => json({ error: null, choices: [{ ...choice, message }] }));
+    assert.equal((await model.analyze(pages, signal)).answer.ok, true);
+  });
+
   it('accepts JSON wrapped in a code fence', async () => {
     const { model } = setup(() => completion('```json\n' + JSON.stringify(answer) + '\n```'));
-    const result = await model.analyze(pages, signal);
+    const { answer: result } = await model.analyze(pages, signal);
     assert.ok(result.ok);
   });
 
@@ -207,5 +222,39 @@ describe('openrouter model', () => {
       kind: 'model.network',
       detail: 'Error: connect failed for <redacted>',
     });
+  });
+
+  it('reports what a useless answer has cost, because it is billed all the same', async () => {
+    const truncated = { choices: [{ finish_reason: 'length', message: { content: '{"re' } }] };
+    const usage = { prompt_tokens: 1000, completion_tokens: 4000, cost: 0.063 };
+    const billed = { kind: 'billed', micros: 63_000 };
+    assert.deepEqual(await costAfter(() => json({ ...truncated, usage })), billed);
+    assert.deepEqual(await costAfter(() => completion('не JSON', { usage })), billed);
+  });
+
+  it('prices tokens itself when the provider names no cost', async () => {
+    const usage = { prompt_tokens: 1000, completion_tokens: 200 };
+    const reply = () => completion(JSON.stringify(answer), { usage });
+    assert.deepEqual(await costAfter(reply), { kind: 'billed', micros: 6000 });
+    assert.deepEqual(await costAfter(reply, { knowsPrices: false }), { kind: 'unknown' });
+    const silent = () => completion(JSON.stringify(answer), { usage: undefined });
+    assert.deepEqual(await costAfter(silent), { kind: 'unknown' });
+  });
+
+  it('tells refused requests from those that may have been processed', async () => {
+    const status = (code: number) => () => json({ error: { code, message: 'x' } }, code);
+    for (const code of [400, 401, 402, 429, 502, 503]) {
+      assert.deepEqual(await costAfter(status(code)), { kind: 'not_billed' }, String(code));
+    }
+    for (const code of [408, 504, 524]) {
+      assert.deepEqual(await costAfter(status(code)), { kind: 'unknown' }, String(code));
+    }
+    const failWith = (cause: unknown) => () => {
+      throw new TypeError('fetch failed', { cause });
+    };
+    const refused = Object.assign(new Error('x'), { code: 'ECONNREFUSED' });
+    assert.deepEqual(await costAfter(failWith(refused)), { kind: 'not_billed' });
+    const reset = Object.assign(new Error('x'), { code: 'ECONNRESET' });
+    assert.deepEqual(await costAfter(failWith(reset)), { kind: 'unknown' });
   });
 });

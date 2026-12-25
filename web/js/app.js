@@ -6,7 +6,7 @@ import { installWorkBadge } from './components/work-badge.js';
 import { h, mount } from './core/dom.js';
 import { startRouter } from './router.js';
 
-const fallbackMeta = { demo: true, botEnabled: false, verification: { total: 0, verified: 0 } };
+const fallbackMeta = { demo: true, botEnabled: false };
 
 const renderBotCard = (meta) => {
   const card = document.getElementById('bot-status');

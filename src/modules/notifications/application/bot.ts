@@ -1,13 +1,18 @@
-import type { DigestEntry } from '../domain/digest.ts';
+import type { Logger, Sleep } from '../../../kernel/runtime.ts';
+import { errorMessage } from '../../../kernel/runtime.ts';
 import { buildDigest, formatMoscowTime } from '../domain/digest.ts';
 import type { ReminderTarget } from '../domain/reminders.ts';
-import type { BotQueries, ChatGateway, IncomingMessage, Logger, Sleep } from './ports.ts';
+import { escapeHtml, telegramMessageLimit } from '../domain/telegram-text.ts';
+import type { BotQueries, ChatGateway, DigestSelection, IncomingMessage } from './ports.ts';
 
 export type BotSettings = {
   readonly allowedChatIds: ReadonlySet<number>;
   readonly webUrl: string | undefined;
   readonly deadlineListSize: number;
+  readonly digestSize: number;
 };
+
+export const defaultListSizes = { deadlineListSize: 10, digestSize: 10 } as const;
 
 export type ParsedCommand = { readonly name: string; readonly args: string };
 
@@ -19,13 +24,6 @@ export const parseCommand = (text: string): ParsedCommand | undefined => {
     ? undefined
     : { name: (match[1] ?? '').toLowerCase(), args: (match[2] ?? '').trim() };
 };
-
-const escapeHtml = (text: string): string =>
-  text
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;');
 
 const helpText = (settings: BotSettings): string =>
   [
@@ -73,8 +71,8 @@ export const renderDeadlines = (
   return ['<b>Ближайшие сроки подачи</b>', ...lines].join('\n\n');
 };
 
-const renderDigest = (entries: readonly DigestEntry[]): readonly string[] => {
-  const messages = buildDigest(entries);
+const renderDigest = ({ entries, total }: DigestSelection): readonly string[] => {
+  const messages = buildDigest(entries, telegramMessageLimit, total);
   return messages.length === 0
     ? ['Подходящих закупок пока нет. Проверьте профиль компании.']
     : messages;
@@ -97,7 +95,7 @@ export const replyTo = async (
     case 'help':
       return [helpText(settings)];
     case 'digest':
-      return renderDigest(await queries.digest());
+      return renderDigest(await queries.digest(settings.digestSize));
     case 'deadlines':
       return [renderDeadlines(await queries.upcomingDeadlines(), now, settings.deadlineListSize)];
     case 'site':
@@ -164,8 +162,6 @@ const handleMessage = async (deps: PollingDeps, message: IncomingMessage): Promi
       }
     }
   } catch (error) {
-    deps.logger.error('telegram.handler_failed', {
-      message: error instanceof Error ? error.message : String(error),
-    });
+    deps.logger.error('telegram.handler_failed', { message: errorMessage(error) });
   }
 };

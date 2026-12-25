@@ -1,3 +1,4 @@
+export type { DocumentText, DocumentTextStore } from './application/ports.ts';
 export type {
   ArchiveEntry,
   ArchiveLimits,

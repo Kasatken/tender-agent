@@ -1,10 +1,15 @@
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { startApp } from './lib/app-process.ts';
 
 type Check = { readonly name: string; readonly run: () => Promise<string> };
 
 const projectRoot = new URL('..', import.meta.url).pathname;
+const dataDirectory = await mkdtemp(join(tmpdir(), 'smoke-'));
+const settings = { DATA_DIR: dataDirectory };
 
-const app = await startApp(projectRoot);
+let app = await startApp(projectRoot, settings);
 
 const getText = async (path: string): Promise<string> => {
   const response = await fetch(`${app.baseUrl}${path}`);
@@ -83,6 +88,19 @@ const checks: readonly Check[] = [
     },
   },
   {
+    name: 'Подборка: сортировка и страницы считает сервер',
+    run: async () => {
+      const deadlines: string[] = [];
+      for (const offset of [0, 2, 4]) {
+        const query = `show=relevant&sort=deadline&limit=2&offset=${offset}`;
+        const page = await getJson(`/api/overview?${query}`);
+        deadlines.push(...page.items.map((item: any) => item.deadline));
+      }
+      expect(deadlines.join() === [...deadlines].sort().join(), 'сроки идут не по порядку');
+      return `${deadlines.length} закупок на трёх страницах`;
+    },
+  },
+  {
     name: 'Карточка закупки с проверенными цитатами',
     run: async () => {
       const overview = await getJson('/api/overview?show=relevant&limit=1');
@@ -124,6 +142,24 @@ const checks: readonly Check[] = [
       return `${digest.replies.length + deadlines.replies.length} сообщения`;
     },
   },
+  {
+    name: 'Перезапуск сохраняет данные и завершается без потерь',
+    run: async () => {
+      const { profile } = await getJson('/api/profile');
+      await sendJson('/api/profile', 'PUT', { ...profile, keywords: ['перезапуск'] });
+      const before = await getJson('/api/overview');
+      const exitCode = await app.stop();
+      expect(exitCode === 0, `сервер завершился с кодом ${exitCode}`);
+      const files = await readdir(dataDirectory);
+      expect(!files.some((file) => file.endsWith('-wal')), 'база закрыта не полностью');
+      app = await startApp(projectRoot, settings);
+      const after = await getJson('/api/overview');
+      expect(JSON.stringify(after.stats) === JSON.stringify(before.stats), 'статистика изменилась');
+      const restored = await getJson('/api/profile');
+      expect(restored.profile.keywords[0] === 'перезапуск', 'профиль не сохранился');
+      return `${after.stats.total} закупок и профиль на месте`;
+    },
+  },
 ];
 
 let failed = 0;
@@ -138,6 +174,7 @@ for (const check of checks) {
 }
 
 await app.stop();
+await rm(dataDirectory, { recursive: true, force: true });
 
 if (failed > 0) {
   const summary = `${failed} из ${checks.length} проверок не прошли`;

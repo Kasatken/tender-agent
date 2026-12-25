@@ -21,9 +21,9 @@ const hourMs = 3_600_000;
 
 export const reminderKey = (
   recipientId: string,
-  procurementId: string,
+  { procurementId, deadline }: ReminderTarget,
   offsetHours: number,
-): string => `reminder:${recipientId}:${procurementId}:${offsetHours}h`;
+): string => `reminder:${recipientId}:${procurementId}:${deadline.toISOString()}:${offsetHours}h`;
 
 const dueOffsets = (
   target: ReminderTarget,
@@ -52,7 +52,7 @@ export const planReminders = (
     const pending = dueOffsets(target, offsetsHours, now)
       .map((offsetHours) => ({
         offsetHours,
-        key: reminderKey(recipientId, target.procurementId, offsetHours),
+        key: reminderKey(recipientId, target, offsetHours),
       }))
       .filter((entry) => !alreadySent.has(entry.key));
     const [closest, ...older] = pending;

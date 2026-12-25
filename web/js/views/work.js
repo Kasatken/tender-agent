@@ -214,7 +214,7 @@ export const renderWork = async (container) => {
 
   const load = async () => {
     try {
-      ({ items: tenders } = await api.overview({ show: 'all', limit: 200 }));
+      tenders = await api.tenders(shortlist.ids());
       render();
     } catch (error) {
       mount(board, errorState(error.message, load));
@@ -230,6 +230,14 @@ export const renderWork = async (container) => {
       board,
     ),
   );
+  const isLoaded = (id) => tenders.some((tender) => tender.id === id);
+
   await load();
-  return shortlist.subscribe(() => viewTransition(render, { className: 'vt-list' }));
+  return shortlist.subscribe(() => {
+    if (shortlist.ids().every(isLoaded)) {
+      viewTransition(render, { className: 'vt-list' });
+    } else {
+      load();
+    }
+  });
 };

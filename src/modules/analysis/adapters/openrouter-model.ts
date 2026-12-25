@@ -6,6 +6,8 @@ import type {
   AnalysisModelError,
   DocumentPage,
   ModelAnswer,
+  ModelCost,
+  ModelReply,
 } from '../application/ports.ts';
 import { analysisDraftJsonSchema, parseAnalysisDraft } from '../domain/draft-schema.ts';
 
@@ -29,6 +31,15 @@ const charsPerTokenEstimate = 2;
 const pricingTtlMs = 3_600_000;
 const catalogTimeoutMs = 15_000;
 const microsPerCredit = 1_000_000;
+const possiblyProcessedStatuses: ReadonlySet<number> = new Set([408, 504, 524]);
+const neverSentCodes: ReadonlySet<unknown> = new Set([
+  'ECONNREFUSED',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'ENOTFOUND',
+  'UND_ERR_CONNECT_TIMEOUT',
+]);
 
 const isRecord = (value: unknown): value is Raw =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -45,6 +56,21 @@ const stripCodeFence = (text: string): string => {
 
 const numberOr = (value: unknown, fallback: number): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+
+const usageOf = (payload: unknown): Raw | undefined =>
+  isRecord(payload) && isRecord(payload['usage']) ? payload['usage'] : undefined;
+
+const embeddedErrorOf = (payload: Raw): unknown => {
+  const choice = Array.isArray(payload['choices']) ? payload['choices'][0] : undefined;
+  return payload['error'] ?? (isRecord(choice) ? choice['error'] : undefined) ?? undefined;
+};
+
+const costOfNetworkFailure = (error: unknown): ModelCost => {
+  const cause = isRecord(error) ? error['cause'] : undefined;
+  return isRecord(cause) && neverSentCodes.has(cause['code'])
+    ? { kind: 'not_billed' }
+    : { kind: 'unknown' };
+};
 
 export class OpenRouterModel implements AnalysisModel {
   readonly name: string;
@@ -162,6 +188,7 @@ export class OpenRouterModel implements AnalysisModel {
       case 408:
       case 502:
       case 503:
+      case 504:
       case 524:
       case 529:
         return { kind: 'model.unavailable', detail };
@@ -177,19 +204,34 @@ export class OpenRouterModel implements AnalysisModel {
     }
   }
 
-  private readAnswer(
-    payload: unknown,
-    pricing: Pricing | undefined,
-  ): Result<ModelAnswer, AnalysisModelError> {
+  private costOf(payload: unknown): ModelCost {
+    const usage = usageOf(payload);
+    if (usage === undefined) {
+      const failed = isRecord(payload) && embeddedErrorOf(payload) !== undefined;
+      return { kind: failed ? 'not_billed' : 'unknown' };
+    }
+    if (typeof usage['cost'] === 'number') {
+      return { kind: 'billed', micros: Math.ceil(usage['cost'] * microsPerCredit) };
+    }
+    const pricing = this.pricing?.value;
+    if (pricing === undefined) {
+      return { kind: 'unknown' };
+    }
+    const input = numberOr(usage['prompt_tokens'], 0) * pricing.promptMicros;
+    const output = numberOr(usage['completion_tokens'], 0) * pricing.completionMicros;
+    return { kind: 'billed', micros: Math.ceil(input + output) };
+  }
+
+  private readAnswer(payload: unknown): Result<ModelAnswer, AnalysisModelError> {
     if (!isRecord(payload)) {
       return err({ kind: 'model.bad_answer', detail: 'ответ не JSON' });
     }
-    const choice = Array.isArray(payload['choices']) ? payload['choices'][0] : undefined;
-    const embedded = payload['error'] ?? (isRecord(choice) ? choice['error'] : undefined);
+    const embedded = embeddedErrorOf(payload);
     if (embedded !== undefined) {
       const status = isRecord(embedded) ? numberOr(embedded['code'], 502) : 502;
       return err(this.failure(status, { error: embedded }, null));
     }
+    const choice = Array.isArray(payload['choices']) ? payload['choices'][0] : undefined;
     if (!isRecord(choice) || !isRecord(choice['message'])) {
       return err({ kind: 'model.bad_answer', detail: 'в ответе нет сообщения' });
     }
@@ -210,27 +252,18 @@ export class OpenRouterModel implements AnalysisModel {
     if (parsed === undefined) {
       return err({ kind: 'model.bad_answer', detail: 'ответ не соответствует схеме' });
     }
-    const usage = isRecord(payload['usage']) ? payload['usage'] : {};
-    const inputTokens = numberOr(usage['prompt_tokens'], 0);
-    const outputTokens = numberOr(usage['completion_tokens'], 0);
-    const fallbackCost =
-      pricing === undefined
-        ? 0
-        : inputTokens * pricing.promptMicros + outputTokens * pricing.completionMicros;
-    const costMicros = Math.ceil(
-      typeof usage['cost'] === 'number' ? usage['cost'] * microsPerCredit : fallbackCost,
-    );
+    const usage = usageOf(payload);
     return ok({
       ...parsed,
-      usage: { inputTokens, outputTokens, costMicros },
+      usage: {
+        inputTokens: numberOr(usage?.['prompt_tokens'], 0),
+        outputTokens: numberOr(usage?.['completion_tokens'], 0),
+      },
       model: typeof payload['model'] === 'string' ? payload['model'] : this.options.model,
     });
   }
 
-  async analyze(
-    pages: readonly DocumentPage[],
-    signal: AbortSignal,
-  ): Promise<Result<ModelAnswer, AnalysisModelError>> {
+  async analyze(pages: readonly DocumentPage[], signal: AbortSignal): Promise<ModelReply> {
     let response: Response;
     let payload: unknown;
     try {
@@ -242,11 +275,18 @@ export class OpenRouterModel implements AnalysisModel {
       });
       payload = await response.json().catch(() => undefined);
     } catch (error) {
-      return err({ kind: 'model.network', detail: this.redact(String(error)) });
+      return {
+        answer: err({ kind: 'model.network', detail: this.redact(String(error)) }),
+        cost: costOfNetworkFailure(error),
+      };
     }
     if (!response.ok) {
-      return err(this.failure(response.status, payload, response.headers.get('retry-after')));
+      const retryAfter = response.headers.get('retry-after');
+      return {
+        answer: err(this.failure(response.status, payload, retryAfter)),
+        cost: { kind: possiblyProcessedStatuses.has(response.status) ? 'unknown' : 'not_billed' },
+      };
     }
-    return this.readAnswer(payload, this.pricing?.value);
+    return { answer: this.readAnswer(payload), cost: this.costOf(payload) };
   }
 }

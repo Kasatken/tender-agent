@@ -24,11 +24,6 @@ export const authorizeSpend = (
         requestedMicros: estimateMicros,
       });
 
-export const recordSpend = (budget: CostBudget, actualMicros: number): CostBudget => ({
-  ...budget,
-  spentMicros: budget.spentMicros + Math.max(actualMicros, 0),
-});
-
 export type CacheKeyParts = {
   readonly promptVersion: string;
   readonly schemaVersion: string;
