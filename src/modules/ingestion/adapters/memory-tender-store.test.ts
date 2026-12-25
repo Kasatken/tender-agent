@@ -41,7 +41,11 @@ describe('memory tender store with fixture source', () => {
     );
     assert.equal((await store.findCurrent('44-FZ:1'))?.contentHash, 'b');
     assert.equal(revision, 3);
-    assert.deepEqual(await store.changesSince(revision, 100), { tenders: [], revision });
+    assert.deepEqual(await store.changesSince(revision, 100), {
+      tenders: [],
+      inserted: [],
+      revision,
+    });
   });
 
   it('reports a cursor it cannot read as a malformed response', async () => {

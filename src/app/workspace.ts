@@ -8,6 +8,8 @@ import { assessEligibility, scoreRelevance } from '../modules/matching/index.ts'
 import type {
   BotQueries,
   DigestSelection,
+  NewTenderQueries,
+  NewTenders,
   ReminderTarget,
 } from '../modules/notifications/index.ts';
 import type {
@@ -18,7 +20,7 @@ import type {
 } from '../modules/profiles/index.ts';
 import { updateProfile } from '../modules/profiles/index.ts';
 import { createPacer } from './background/pacer.ts';
-import type { ReadinessSummary, WorkspaceEntry } from './feed/feed.ts';
+import type { ReadinessSummary, RelevantEntry, WorkspaceEntry } from './feed/feed.ts';
 import { Feed } from './feed/feed.ts';
 import type { KeywordCoverage } from './feed/keyword-coverage.ts';
 import type { IndexedTender, TenderIndex } from './feed/tender-index.ts';
@@ -47,7 +49,19 @@ const notAnalyzed: ReadinessSummary = {
   total: 0,
 };
 
-export class Workspace implements BotQueries {
+const selectBest = (relevant: readonly RelevantEntry[], maxEntries: number): DigestSelection => ({
+  entries: relevant.slice(0, maxEntries).map(({ tender, verdict }) => ({
+    title: tender.title,
+    nmck: tender.nmck,
+    deadline: tender.applicationDeadline,
+    score: verdict.score,
+    reasons: verdict.reasons.map(relevanceLabel),
+    url: tender.sourceUrl,
+  })),
+  total: relevant.length,
+});
+
+export class Workspace implements BotQueries, NewTenderQueries {
   private readonly deps: WorkspaceDeps;
   private snapshot: Snapshot | undefined;
   private building: Promise<Snapshot> | undefined;
@@ -102,16 +116,14 @@ export class Workspace implements BotQueries {
   }
 
   async digest(maxEntries: number): Promise<DigestSelection> {
-    const { relevant } = await this.feed();
-    const entries = relevant.slice(0, maxEntries).map(({ tender, verdict }) => ({
-      title: tender.title,
-      nmck: tender.nmck,
-      deadline: tender.applicationDeadline,
-      score: verdict.score,
-      reasons: verdict.reasons.map(relevanceLabel),
-      url: tender.sourceUrl,
-    }));
-    return { entries, total: relevant.length };
+    return selectBest((await this.feed()).relevant, maxEntries);
+  }
+
+  async newTenders(since: number | undefined, maxEntries: number): Promise<NewTenders> {
+    await this.refresh();
+    const { feed, revision } = await this.current();
+    const added = since === undefined ? [] : feed.addedSince(since);
+    return { ...selectBest(added, maxEntries), revision };
   }
 
   async upcomingDeadlines(): Promise<readonly ReminderTarget[]> {

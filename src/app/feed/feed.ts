@@ -11,6 +11,7 @@ export type WorkspaceEntry = {
   readonly id: string;
   readonly tender: Tender;
   readonly searchText: string;
+  readonly firstRevision: number;
   readonly verdict: RelevanceVerdict;
   readonly analysis: StoredAnalysis | undefined;
   readonly checklist: Checklist | undefined;
@@ -97,6 +98,10 @@ export class Feed {
 
   find(id: string): WorkspaceEntry | undefined {
     return this.byId.get(id);
+  }
+
+  addedSince(revision: number): readonly RelevantEntry[] {
+    return this.relevant.filter((entry) => entry.firstRevision > revision);
   }
 
   nextChangeAt(): number {

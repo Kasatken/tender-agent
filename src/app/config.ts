@@ -26,6 +26,8 @@ export type AppConfig = {
   readonly openRouter: OpenRouterConfig | undefined;
   readonly reminderOffsetsHours: readonly number[];
   readonly reminderIntervalMs: number;
+  readonly newTendersEnabled: boolean;
+  readonly newTendersIntervalMs: number;
   readonly ingestIntervalMs: number;
   readonly demoTenders: number;
 };
@@ -45,6 +47,11 @@ const integerIn = (
   }
   const value = Number(raw);
   return Number.isSafeInteger(value) && value >= min && value <= max ? value : undefined;
+};
+
+const flag = (raw: string | undefined, fallback: boolean): boolean | undefined => {
+  const value = blankToUndefined(raw) ?? String(fallback);
+  return value === 'true' || value === 'false' ? value === 'true' : undefined;
 };
 
 const listOfIntegers = (raw: string | undefined): readonly number[] | undefined => {
@@ -130,6 +137,14 @@ export const parseConfig = (env: Env): Result<AppConfig, readonly string[]> => {
   if (intervalMinutes === undefined) {
     errors.push('REMINDER_INTERVAL_MINUTES must be an integer between 1 and 1440');
   }
+  const newTendersEnabled = flag(env['NEW_TENDERS_ENABLED'], true);
+  if (newTendersEnabled === undefined) {
+    errors.push('NEW_TENDERS_ENABLED must be true or false');
+  }
+  const newTendersMinutes = integerIn(env['NEW_TENDERS_INTERVAL_MINUTES'], 15, 1, 1440);
+  if (newTendersMinutes === undefined) {
+    errors.push('NEW_TENDERS_INTERVAL_MINUTES must be an integer between 1 and 1440');
+  }
   const ingestMinutes = integerIn(env['INGEST_INTERVAL_MINUTES'], 30, 1, 1440);
   if (ingestMinutes === undefined) {
     errors.push('INGEST_INTERVAL_MINUTES must be an integer between 1 and 1440');
@@ -168,6 +183,8 @@ export const parseConfig = (env: Env): Result<AppConfig, readonly string[]> => {
     errors.length > 0 ||
     port === undefined ||
     intervalMinutes === undefined ||
+    newTendersEnabled === undefined ||
+    newTendersMinutes === undefined ||
     ingestMinutes === undefined ||
     demoTenders === undefined ||
     offsets === undefined ||
@@ -185,6 +202,8 @@ export const parseConfig = (env: Env): Result<AppConfig, readonly string[]> => {
     openRouter,
     reminderOffsetsHours: [...new Set(offsets)].sort((left, right) => right - left),
     reminderIntervalMs: intervalMinutes * 60_000,
+    newTendersEnabled,
+    newTendersIntervalMs: newTendersMinutes * 60_000,
     ingestIntervalMs: ingestMinutes * 60_000,
     demoTenders,
   });

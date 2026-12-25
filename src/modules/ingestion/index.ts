@@ -10,6 +10,7 @@ export type {
   BatchCommit,
   CatalogChanges,
   FetchRequest,
+  InsertedVersion,
   SourceBatch,
   SourceCursor,
   SourceError,

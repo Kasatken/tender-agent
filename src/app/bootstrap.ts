@@ -1,6 +1,6 @@
 import type { Logger } from '../kernel/runtime.ts';
 import { OpenRouterModel } from '../modules/analysis/adapters/openrouter-model.ts';
-import type { ReminderLog } from '../modules/notifications/index.ts';
+import type { JournalPositions, ReminderLog } from '../modules/notifications/index.ts';
 import type { ProfileInput, ProfileRepository } from '../modules/profiles/index.ts';
 import { updateProfile } from '../modules/profiles/index.ts';
 import { AnalysisJobs } from './analysis-jobs.ts';
@@ -21,6 +21,7 @@ export type Application = {
   readonly library: DocumentLibrary;
   readonly updates: TenderUpdates;
   readonly reminders: ReminderLog;
+  readonly journalPositions: JournalPositions;
   readonly analysisJobs: AnalysisJobs | undefined;
   readonly close: () => Promise<void>;
 };
@@ -155,6 +156,7 @@ export const createApplication = async (
     library,
     updates,
     reminders: storage.reminders,
+    journalPositions: storage.journalPositions,
     analysisJobs,
     close: async () => {
       await analysisJobs?.settled();

@@ -1,6 +1,7 @@
 import type {
   BatchCommit,
   CatalogChanges,
+  InsertedVersion,
   SourceCursor,
   TenderCatalog,
   TenderStore,
@@ -64,7 +65,12 @@ export class MemoryTenderStore implements TenderStore, TenderCatalog {
       .map((id) => this.versions.get(id))
       .filter((tender): tender is Tender => tender !== undefined)
       .filter((tender) => this.current.get(procurementId(tender.key)) === tenderKeyId(tender.key));
-    return { tenders, revision: revision + events.length };
+    const inserted = events.flatMap(({ key, write }, index): InsertedVersion[] =>
+      write === 'insert'
+        ? [{ procurementId: procurementId(key), revision: revision + index + 1 }]
+        : [],
+    );
+    return { tenders, inserted, revision: revision + events.length };
   }
 
   async findCurrent(id: string): Promise<Tender | undefined> {

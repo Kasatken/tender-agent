@@ -20,10 +20,14 @@ import {
 } from '../modules/ingestion/adapters/sqlite-tender-store.ts';
 import type { TenderCatalog, TenderStore } from '../modules/ingestion/index.ts';
 import {
+  journalPositionSchema,
+  SqliteJournalPositions,
+} from '../modules/notifications/adapters/sqlite-journal-positions.ts';
+import {
   reminderSchema,
   SqliteReminderLog,
 } from '../modules/notifications/adapters/sqlite-reminder-log.ts';
-import type { ReminderLog } from '../modules/notifications/index.ts';
+import type { JournalPositions, ReminderLog } from '../modules/notifications/index.ts';
 import { JsonFileProfileStore } from '../modules/profiles/adapters/json-file-profile-store.ts';
 import { MemoryProfileStore } from '../modules/profiles/adapters/memory-profile-store.ts';
 import type { ProfileRepository } from '../modules/profiles/index.ts';
@@ -34,6 +38,7 @@ export type Storage = {
   readonly documents: DocumentTextStore;
   readonly analyses: AnalysisRepository;
   readonly reminders: ReminderLog;
+  readonly journalPositions: JournalPositions;
   readonly profiles: ProfileRepository;
   readonly spendLedger: (limit: SpendLimit) => SpendLedger;
   readonly close: () => void;
@@ -41,7 +46,14 @@ export type Storage = {
 
 const databaseFile = 'tender-agent.db';
 
-const schemas = [ingestionSchema, documentSchema, analysisSchema, spendSchema, reminderSchema];
+const schemas = [
+  ingestionSchema,
+  documentSchema,
+  analysisSchema,
+  spendSchema,
+  reminderSchema,
+  journalPositionSchema,
+];
 
 export const openStorage = (dataDir: string | undefined, now: () => Date): Storage => {
   const path = dataDir === undefined ? inMemoryDatabase : join(dataDir, databaseFile);
@@ -51,6 +63,7 @@ export const openStorage = (dataDir: string | undefined, now: () => Date): Stora
     documents: new SqliteDocumentStore(database),
     analyses: new SqliteAnalysisRepository(database),
     reminders: new SqliteReminderLog(database, now),
+    journalPositions: new SqliteJournalPositions(database),
     profiles: dataDir === undefined ? new MemoryProfileStore() : new JsonFileProfileStore(dataDir),
     spendLedger: (limit) => new SqliteSpendLedger(database, limit, now),
     close: () => database.close(),

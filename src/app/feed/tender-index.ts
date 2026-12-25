@@ -7,19 +7,22 @@ export type IndexedTender = {
   readonly id: string;
   readonly tender: Tender;
   readonly searchText: string;
+  readonly firstRevision: number;
 };
 
 const eventsPerRead = 500;
 
-const toIndexed = (tender: Tender): IndexedTender => ({
-  id: procurementId(tender.key),
+const toIndexed = (id: string, tender: Tender, firstRevision: number): IndexedTender => ({
+  id,
   tender,
   searchText: foldForSearch(`${tender.title} ${tender.customer.name} ${tender.key.registryNumber}`),
+  firstRevision,
 });
 
 export class TenderIndex {
   private readonly catalog: TenderCatalog;
   private readonly byId = new Map<string, IndexedTender>();
+  private readonly firstRevisions = new Map<string, number>();
   private lastRevision = 0;
   private reading: Promise<void> | undefined;
 
@@ -58,9 +61,12 @@ export class TenderIndex {
       if (changes.revision === this.lastRevision) {
         return;
       }
+      for (const { procurementId: id, revision } of changes.inserted) {
+        this.firstRevisions.set(id, this.firstRevisions.get(id) ?? revision);
+      }
       for (const tender of changes.tenders) {
-        const indexed = toIndexed(tender);
-        this.byId.set(indexed.id, indexed);
+        const id = procurementId(tender.key);
+        this.byId.set(id, toIndexed(id, tender, this.firstRevisions.get(id) ?? 0));
       }
       this.lastRevision = changes.revision;
       if (pacer.isDue()) {

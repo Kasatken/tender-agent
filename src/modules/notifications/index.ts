@@ -6,12 +6,17 @@ export {
   replyTo,
   runPolling,
 } from './application/bot.ts';
+export type { NewTendersJobDeps, NewTendersTickSummary } from './application/new-tenders-job.ts';
+export { runNewTendersTick } from './application/new-tenders-job.ts';
 export type {
   BotQueries,
   ChatGateway,
   DigestSelection,
   GatewayError,
   IncomingMessage,
+  JournalPositions,
+  NewTenderQueries,
+  NewTenders,
   ReceivedBatch,
   ReminderLog,
 } from './application/ports.ts';

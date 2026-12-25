@@ -1,7 +1,13 @@
 import type { Logger } from '../kernel/runtime.ts';
 import { TelegramGateway } from '../modules/notifications/adapters/telegram-gateway.ts';
-import type { ReminderLog } from '../modules/notifications/index.ts';
-import { defaultListSizes, runPolling, runReminderTick } from '../modules/notifications/index.ts';
+import type { JournalPositions, ReminderLog } from '../modules/notifications/index.ts';
+import {
+  defaultListSizes,
+  runNewTendersTick,
+  runPolling,
+  runReminderTick,
+} from '../modules/notifications/index.ts';
+import type { PeriodicTask } from './background/periodic.ts';
 import { runPeriodically, sleep } from './background/periodic.ts';
 import type { AppConfig } from './config.ts';
 import type { Workspace } from './workspace.ts';
@@ -9,13 +15,14 @@ import type { Workspace } from './workspace.ts';
 export type TelegramDeps = {
   readonly workspace: Workspace;
   readonly reminders: ReminderLog;
+  readonly journalPositions: JournalPositions;
   readonly logger: Logger;
   readonly signal: AbortSignal;
 };
 
 export const startTelegram = (
   config: AppConfig,
-  { workspace, reminders, logger, signal }: TelegramDeps,
+  { workspace, reminders, journalPositions, logger, signal }: TelegramDeps,
 ): Promise<void>[] => {
   const { telegram } = config;
   if (telegram === undefined) {
@@ -29,6 +36,7 @@ export const startTelegram = (
   }
 
   const gateway = new TelegramGateway(telegram.token);
+  const chatIds = [...telegram.allowedChatIds];
   const settings = {
     ...defaultListSizes,
     allowedChatIds: telegram.allowedChatIds,
@@ -39,7 +47,7 @@ export const startTelegram = (
     queries: workspace,
     log: reminders,
     logger,
-    chatIds: [...telegram.allowedChatIds],
+    chatIds,
     offsetsHours: config.reminderOffsetsHours,
   };
   const sendReminders = async (): Promise<void> => {
@@ -48,17 +56,38 @@ export const startTelegram = (
       logger.info('reminders.tick', summary);
     }
   };
+  const newTendersJob = {
+    gateway,
+    queries: workspace,
+    positions: journalPositions,
+    logger,
+    chatIds,
+  };
+  const sendNewTenders = async (): Promise<void> => {
+    const summary = await runNewTendersTick(newTendersJob);
+    if (summary.sent > 0 || summary.failed > 0) {
+      logger.info('new_tenders.tick', summary);
+    }
+  };
 
   const polling = runPolling(
     { gateway, queries: workspace, settings, sleep, logger, now: () => new Date() },
     signal,
   );
-  const reminding = runPeriodically(
+  const tasks: PeriodicTask[] = [
     { name: 'reminders', intervalMs: config.reminderIntervalMs, run: sendReminders },
-    logger,
-    signal,
-  );
+  ];
+  if (config.newTendersEnabled) {
+    tasks.push({
+      name: 'new_tenders',
+      intervalMs: config.newTendersIntervalMs,
+      run: sendNewTenders,
+    });
+  }
 
-  logger.info('telegram.started', { allowedChats: telegram.allowedChatIds.size });
-  return [polling, reminding];
+  logger.info('telegram.started', {
+    allowedChats: chatIds.length,
+    newTenders: config.newTendersEnabled,
+  });
+  return [polling, ...tasks.map((task) => runPeriodically(task, logger, signal))];
 };

@@ -37,6 +37,17 @@ export interface BotQueries {
   upcomingDeadlines(): Promise<readonly ReminderTarget[]>;
 }
 
+export type NewTenders = DigestSelection & { readonly revision: number };
+
+export interface NewTenderQueries {
+  newTenders(since: number | undefined, maxEntries: number): Promise<NewTenders>;
+}
+
+export interface JournalPositions {
+  find(recipientId: string): Promise<number | undefined>;
+  save(recipientId: string, revision: number): Promise<void>;
+}
+
 export interface ReminderLog {
   sentKeys(recipientId: string): Promise<ReadonlySet<string>>;
   markSent(recipientId: string, keys: readonly string[]): Promise<void>;

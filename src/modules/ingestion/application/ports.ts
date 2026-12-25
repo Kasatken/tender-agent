@@ -59,8 +59,11 @@ export interface TenderStore {
   commitBatch(commit: BatchCommit): Promise<void>;
 }
 
+export type InsertedVersion = { readonly procurementId: string; readonly revision: number };
+
 export type CatalogChanges = {
   readonly tenders: readonly Tender[];
+  readonly inserted: readonly InsertedVersion[];
   readonly revision: number;
 };
 

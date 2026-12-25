@@ -10,6 +10,8 @@ describe('config', () => {
     assert.equal(config.value.port, 8080);
     assert.equal(config.value.telegram, undefined);
     assert.deepEqual(config.value.reminderOffsetsHours, [72, 24, 3]);
+    assert.equal(config.value.newTendersEnabled, true);
+    assert.equal(config.value.newTendersIntervalMs, 15 * 60_000);
     assert.equal(config.value.ingestIntervalMs, 30 * 60_000);
     assert.equal(config.value.demoTenders, 10);
   });
@@ -25,8 +27,12 @@ describe('config', () => {
       TELEGRAM_BOT_TOKEN: '123456:ABCdefGhIJKlmnoPQRstuVWxyz_12345',
       TELEGRAM_ALLOWED_CHAT_IDS: '42, -100500',
       REMINDER_OFFSETS_HOURS: '3,24,24',
+      NEW_TENDERS_ENABLED: 'false',
+      NEW_TENDERS_INTERVAL_MINUTES: '60',
     });
     assert.ok(config.ok);
+    assert.equal(config.value.newTendersEnabled, false);
+    assert.equal(config.value.newTendersIntervalMs, 60 * 60_000);
     assert.deepEqual([...(config.value.telegram?.allowedChatIds ?? [])], [42, -100500]);
     assert.deepEqual(config.value.reminderOffsetsHours, [24, 3]);
   });
@@ -37,10 +43,12 @@ describe('config', () => {
       TELEGRAM_BOT_TOKEN: 'oops',
       TELEGRAM_ALLOWED_CHAT_IDS: 'me',
       REMINDER_OFFSETS_HOURS: '0',
+      NEW_TENDERS_ENABLED: 'off',
+      NEW_TENDERS_INTERVAL_MINUTES: '0',
       INGEST_INTERVAL_MINUTES: '0',
       DEMO_TENDERS: '9',
     });
-    assert.equal(config.ok ? 0 : config.error.length, 6);
+    assert.equal(config.ok ? 0 : config.error.length, 8);
   });
 
   it('leaves the model off until a key is set and checks the OpenRouter settings', () => {

@@ -3,7 +3,9 @@ import { describe, it } from 'node:test';
 import type { Kopecks } from '../../../kernel/money.ts';
 import type { DigestEntry } from './digest.ts';
 import { buildDigest, formatMoscowTime, renderEntry } from './digest.ts';
+import { renderNewTenders } from './new-tenders.ts';
 import { planReminders, reminderKey } from './reminders.ts';
+import { telegramMessageLimit } from './telegram-text.ts';
 
 const deadline = new Date('2026-11-10T09:00:00Z');
 const target = { procurementId: '44-FZ:1', title: 'Поставка', deadline };
@@ -124,5 +126,43 @@ describe('digest', () => {
 
   it('produces no messages for an empty digest', () => {
     assert.deepEqual(buildDigest([]), []);
+  });
+});
+
+describe('message about new tenders', () => {
+  const occurrences = (text: string, part: string): number => text.split(part).length - 1;
+
+  it('lists everything and mentions no others when all of them fit', () => {
+    const message = renderNewTenders([entry('Ноутбуки', 0.9), entry('Мониторы', 0.5)], 2);
+    assert.match(message, /^<b>Новые подходящие закупки: 2<\/b>\n\n<b>1\. Ноутбуки<\/b>/);
+    assert.match(message, /<b>2\. Мониторы<\/b>/);
+    assert.doesNotMatch(message, /Ещё/);
+  });
+
+  it('leaves out whole entries that do not fit and counts them among the others', () => {
+    const entries = Array.from({ length: 10 }, (_, index) =>
+      entry(`Закупка ${index} ${'"'.repeat(60)}`, 0.5),
+    );
+    const shownWithin = (limit: number): number => {
+      const message = renderNewTenders(entries, 25, limit);
+      const shown = occurrences(message, 'Карточка закупки');
+      assert.ok(message.length <= limit, `${message.length} characters, limit ${limit}`);
+      assert.ok(message.endsWith(`Ещё новых закупок: ${25 - shown}. Подборка: /digest`));
+      assert.equal(occurrences(message, '<b>'), occurrences(message, '</b>'));
+      assert.equal(occurrences(message, '<a '), occurrences(message, '</a>'));
+      return shown;
+    };
+    const limits = Array.from({ length: 700 }, (_, step) => 100 + step * 10);
+    const everyCount = Array.from({ length: 11 }, (_, count) => count);
+    assert.deepEqual([...new Set(limits.map(shownWithin))], everyCount);
+    assert.ok(shownWithin(telegramMessageLimit) < 10);
+  });
+
+  it('still tells the number when not even one entry fits', () => {
+    const message = renderNewTenders([entry('Ноутбуки', 0.9)], 1, 100);
+    assert.equal(
+      message,
+      '<b>Новые подходящие закупки: 1</b>\n\nЕщё новых закупок: 1. Подборка: /digest',
+    );
   });
 });

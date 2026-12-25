@@ -55,7 +55,7 @@ const main = async (): Promise<void> => {
   const shutdown = new AbortController();
   const { signal } = shutdown;
   const app = await createApplication(config, now, logger, { signal });
-  const { workspace, library, analysisJobs, updates, reminders } = app;
+  const { workspace, library, analysisJobs, updates, reminders, journalPositions } = app;
   const router = createApiRouter({
     workspace,
     library,
@@ -85,7 +85,7 @@ const main = async (): Promise<void> => {
   const ingestion = { name: 'ingestion', intervalMs: config.ingestIntervalMs };
   const background = [
     runPeriodically({ ...ingestion, run: () => updates.run() }, logger, signal),
-    ...startTelegram(config, { workspace, reminders, logger, signal }),
+    ...startTelegram(config, { workspace, reminders, journalPositions, logger, signal }),
   ];
 
   const onSignal = (signalName: string) => () => {

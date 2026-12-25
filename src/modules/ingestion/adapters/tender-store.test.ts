@@ -86,6 +86,7 @@ for (const [name, create] of Object.entries(implementations)) {
       assert.deepEqual(labels(rest.tenders), ['3:0:a']);
       assert.deepEqual(await store.changesSince(rest.revision, 2), {
         tenders: [],
+        inserted: [],
         revision: rest.revision,
       });
       await ingest(store, 'second', [version('2', 0, 'b')]);
@@ -100,6 +101,24 @@ for (const [name, create] of Object.entries(implementations)) {
       const { revision } = await store.changesSince(0, 10);
       await ingest(store, 'c', [version('1', 0, 'a')]);
       assert.deepEqual(labels((await store.changesSince(revision, 10)).tenders), ['1:0:a']);
+    });
+
+    it('tells inserted versions from updates, even when they are already replaced', async () => {
+      const store = create();
+      await ingest(store, 'first', [version('1', 1, 'a'), version('2', 1, 'a')]);
+      await ingest(store, 'edit', [version('1', 1, 'b')]);
+      await ingest(store, 'revision', [version('1', 2, 'c'), version('3', 1, 'a')]);
+      const inserted = [
+        { procurementId: '44-FZ:1', revision: 1 },
+        { procurementId: '44-FZ:2', revision: 2 },
+        { procurementId: '44-FZ:1', revision: 4 },
+        { procurementId: '44-FZ:3', revision: 5 },
+      ];
+      assert.deepEqual((await store.changesSince(0, 10)).inserted, inserted);
+      const portion = await store.changesSince(1, 3);
+      assert.deepEqual(portion.inserted, inserted.slice(1, 3));
+      assert.deepEqual((await store.changesSince(portion.revision, 3)).inserted, inserted.slice(3));
+      assert.deepEqual((await store.changesSince(2, 1)).inserted, []);
     });
 
     it('moves past late old versions without showing them', async () => {

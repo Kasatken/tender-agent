@@ -4,6 +4,7 @@ import { inTransaction } from '../../../platform/sqlite.ts';
 import type {
   BatchCommit,
   CatalogChanges,
+  InsertedVersion,
   SourceCursor,
   TenderCatalog,
   TenderChange,
@@ -160,7 +161,7 @@ export class SqliteTenderStore implements TenderStore, TenderCatalog {
       )
       .get(revision, maxEvents) as { last: number | null };
     if (window.last === null) {
-      return { tenders: [], revision };
+      return { tenders: [], inserted: [], revision };
     }
     const rows = this.database
       .prepare(
@@ -168,7 +169,24 @@ export class SqliteTenderStore implements TenderStore, TenderCatalog {
          (SELECT version_id FROM tender_events WHERE revision > ? AND revision <= ?)`,
       )
       .all(revision, window.last) as { tender: string }[];
-    return { tenders: rows.map((row) => decodeTender(row.tender)), revision: window.last };
+    return {
+      tenders: rows.map((row) => decodeTender(row.tender)),
+      inserted: this.insertedBetween(revision, window.last),
+      revision: window.last,
+    };
+  }
+
+  private insertedBetween(revision: number, last: number): readonly InsertedVersion[] {
+    const rows = this.database
+      .prepare(
+        `SELECT version.procurement_id AS id, event.revision AS revision
+         FROM tender_events AS event
+         JOIN tender_versions AS version ON version.id = event.version_id
+         WHERE event.revision > ? AND event.revision <= ? AND event.write = 'insert'
+         ORDER BY event.revision`,
+      )
+      .all(revision, last) as { id: string; revision: number }[];
+    return rows.map((row) => ({ procurementId: row.id, revision: row.revision }));
   }
 
   async findCurrent(id: string): Promise<Tender | undefined> {
